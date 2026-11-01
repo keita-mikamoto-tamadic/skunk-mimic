@@ -31,10 +31,11 @@ def main():
     parser.add_argument("--engine", choices=ENGINES, default="newton_mjwarp", help="Physics backend.")
     parser.add_argument("--dt", type=float, default=0.0001, help="Physics step = driver position loop period [s].")
     parser.add_argument("--record_hz", type=float, default=1000.0, help="Recording rate [Hz].")
-    # defaults = identified effective output-shaft PD of the real FOCTIVE loop (imp_kp=30 A/rad etc.;
-    # see robot_file/fly_wheel/fit_result.json). Pass 30 / 0.2 to reproduce the old N m/rad premise.
-    parser.add_argument("--kp", type=float, default=8.152, help="Driver position gain [N m/rad].")
-    parser.add_argument("--kd", type=float, default=0.0544, help="Driver velocity gain [N m s/rad].")
+    # The 2026-11-01 re-identification (after the firmware elec-angle-calib fix) confirmed the
+    # real loop matches the design values: kp_eff 29.2, kd_eff 0.195 (robot_file/fly_wheel/
+    # fit_result.json) — the earlier 8.15/0.054 figures were a degenerate fit on a mis-calibrated motor.
+    parser.add_argument("--kp", type=float, default=30.0, help="Driver position gain [N m/rad].")
+    parser.add_argument("--kd", type=float, default=0.2, help="Driver velocity gain [N m s/rad].")
     parser.add_argument("--armature", type=float, default=0.0, help="True wheel armature [kg m^2].")
     parser.add_argument("--friction", type=float, default=0.0, help="True Coulomb friction [N m] (Newton).")
     parser.add_argument("--viscous", type=float, default=0.0, help="True viscous friction [N m s/rad] (Newton).")

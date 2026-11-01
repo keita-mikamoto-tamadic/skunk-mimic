@@ -33,10 +33,11 @@ if TYPE_CHECKING:
 # tilt beyond which the base counts as fallen [rad] (it lies on its side corner at about 45 deg)
 FALL_TILT = 0.5
 
-# wheel torque at action 1 [N m] = the identified current-limit torque of the real motor
-# (robots.WHEEL_MAX_TORQUE, 0.38 N m); the actuator clamps there anyway, so a larger scale
-# would only flat-top the policy's actions
-ACTION_TORQUE = 0.38
+# wheel torque at action 1 [N m]. The motor can do 12.75 (robots.WHEEL_MAX_TORQUE), but
+# 1.0 N m for one 10 ms step already moves ~15 % of the wheel momentum budget
+# (J_total 2e-3 x 30 rad/s = 0.06 N m s) and balancing needs ~0.05 N m; a full-scale
+# action range would just make exploration noise saturate the wheel speed
+ACTION_TORQUE = 1.0
 
 WHEEL = SceneEntityCfg("robot", joint_names=["wheel"])
 
