@@ -32,5 +32,9 @@
   <sensor>
     <jointpos name="jpos_wheel" joint="wheel"/>
     <jointvel name="jvel_wheel" joint="wheel"/>
+    <!-- 実測トルク (record_*_ext.csv) を残差に使うための第3センサ。
+         飽和なしの線形データではゲイン/慣性/摩擦が同率スケールで縮退するため、
+         トルク照合でスケールを固定する (sysid_fit.py --tau-sensor) -->
+    <actuatorfrc name="jtau_wheel" actuator="wheel"/>
   </sensor>
 </mujoco>

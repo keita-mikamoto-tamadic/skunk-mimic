@@ -10,6 +10,10 @@ docker_ws/docker_isaaclab/src/flywheel_sim/scripts/sysid_excite.py と同一の�
     cd src/python && ROBOT_CONFIG=robot_config/fly_wheel.json \\
         uv run flywheel_sysid/flywheel_sysid.py [--step 0.05 --amplitude 0.1 --f1 10]
 
+--mode torque で τ_FF のみの励起 (kp_scale=kv_scale=0): PD 項が消えるので firmware の
+台形プロファイル (accel_limit) をバイパスした裸のトルク応答が取れる。cmd1 列は τ [N·m]。
+注意: firmware の摩擦補償 FF (fcalib) が設定されていると τ_FF に上乗せされる — 未設定で使う。
+
 出力 (既定 sysid/flywheel/data/。フィットは sysid/flywheel/scripts/sysid_fit.py):
     record_<stamp>.csv       t,q1,dq1,cmd1 (1kHz, %.7g — sysid_record.py と同形式)
     excite_<stamp>.csv       t,q_cmd (--rate Hz, sysid_excite.py と同形式。シム側リプレイ用)
@@ -95,6 +99,30 @@ def build_excitation(args):
     return np.concatenate([steps, chirp, hold(0.0, 1.0)])
 
 
+def build_torque_excitation(args):
+    """torque モード: τ_FF 励起 [N·m] (--rate Hz グリッド)。
+
+    短パルス (±tau_step, 0.15 s — 長いと車輪が吹ける) + 一定振幅チャープ。
+    位置モードと違い振幅の 1/f 整形はしない (トルク→速度応答が 1/ω で勝手に落ちる)。
+    低周波側は速度が乗りやすいので f0 の既定を 2 Hz に上げてある。VEL_ABORT ガードが保険。
+    """
+    def hold(value, seconds):
+        return np.full(round(seconds * args.rate), value)
+
+    pulses = np.concatenate([
+        hold(0.0, 0.5),
+        hold(args.tau_step, 0.15), hold(0.0, 0.35),
+        hold(-args.tau_step, 0.15), hold(0.0, 0.35),
+    ])
+
+    t = np.arange(round(args.duration * args.rate)) / args.rate
+    k = np.log(args.f1 / args.f0) / args.duration
+    phase = 2 * np.pi * args.f0 * (np.exp(k * t) - 1) / k
+    chirp = args.tau_amp * np.sin(phase)
+
+    return np.concatenate([pulses, chirp, hold(0.0, 1.0)])
+
+
 def float_bits(value):
     return struct.unpack("<I", struct.pack("<f", value))[0]
 
@@ -151,7 +179,7 @@ def do_settings(node, device_id, args):
 
     # 1) 同定・meta 用パラメータ読み出し (firmware には何も書かない)
     for name in ("imp_kp", "imp_kd", "torq_const", "gear_ratio", "rot_dir",
-                 "velocity_limit", "trq_out_mx"):
+                 "velocity_limit", "accel_limit", "trq_out_mx", "cur_q_mx"):
         req = SettingsRequest(device_id=device_id, cmd=CMD_PREAD,
                               param_index=idx[name], value=0)
         res = settings_round_trip(node, req)
@@ -160,21 +188,27 @@ def do_settings(node, device_id, args):
         readbacks[name] = interpret_param(res.param_index, res.value)
         print(f"[flywheel_sysid] {name} = {readbacks[name]:g}")
 
-    # 2) ゲインが励起設計の前提 (シム PD) と一致しているか確認。不一致なら止める。
-    #    設定はユーザーが foctive_web_gui (dataflow_foctive_control.yaml) で行う
-    #    (imp_kp/imp_kd の pwrite + 必要なら EEPROM 保存)。
-    for name, expected in (("imp_kp", args.kp), ("imp_kd", args.kd)):
-        if not math.isclose(readbacks[name], expected, rel_tol=1e-3):
-            raise AbortRun(
-                f"{name}={readbacks[name]:g} が期待値 {expected:g} と不一致 — "
-                f"foctive_web_gui で {name} (param[{idx[name]}]) = {expected:g} を"
-                f"書き込んでから再実行 (または --kp/--kd を実機側の値に合わせる)")
+    if args.mode == "position":
+        # 2) ゲインが励起設計の前提 (シム PD) と一致しているか確認。不一致なら止める。
+        #    設定はユーザーが foctive_web_gui (dataflow_foctive_control.yaml) で行う
+        #    (imp_kp/imp_kd の pwrite + 必要なら EEPROM 保存)。
+        for name, expected in (("imp_kp", args.kp), ("imp_kd", args.kd)):
+            if not math.isclose(readbacks[name], expected, rel_tol=1e-3):
+                raise AbortRun(
+                    f"{name}={readbacks[name]:g} が期待値 {expected:g} と不一致 — "
+                    f"foctive_web_gui で {name} (param[{idx[name]}]) = {expected:g} を"
+                    f"書き込んでから再実行 (または --kp/--kd を実機側の値に合わせる)")
 
-    # 3) firmware 側クランプの確認 (黙ってチャープが歪むのを防ぐ)
-    if readbacks["velocity_limit"] < MIN_FW_VEL_LIMIT:
-        raise AbortRun(
-            f"firmware velocity_limit={readbacks['velocity_limit']:g} < "
-            f"{MIN_FW_VEL_LIMIT} rad/s — チャープ(上限 {args.speed} rad/s)が歪む")
+        # 3) firmware 側クランプの確認 (黙ってチャープが歪むのを防ぐ)
+        if readbacks["velocity_limit"] < MIN_FW_VEL_LIMIT:
+            raise AbortRun(
+                f"firmware velocity_limit={readbacks['velocity_limit']:g} < "
+                f"{MIN_FW_VEL_LIMIT} rad/s — チャープ(上限 {args.speed} rad/s)が歪む")
+    # torque モード: kp_scale=kv_scale=0 なので imp ゲイン・加速度制限 (台形プロファイル)
+    # は出力に影響しない (トルク FF はプロファイルをバイパス、task_composer.cc:666-)。
+    # torq_const がトルク→電流換算に使われるので 0 でないことだけ確認。
+    elif readbacks["torq_const"] <= 0.0:
+        raise AbortRun("torq_const <= 0 — torque モードの FF が firmware 側で無効")
 
     # 4) クランプ静止位置を q=0 に定義 (励起は 0 始まり/0 終わりなので係合時に跳ばない)
     req = SettingsRequest(device_id=device_id, cmd=CMD_SETPOS,
@@ -207,10 +241,12 @@ def save_outputs(out_dir, stamp, aborted, n_done, q, dq, cmd_1k, q_cmd_grid,
         np.savetxt(ext_path, np.column_stack([t, tau[:n], cur_q[:n]]),
                    delimiter=",", header="t,torque,cur_q", comments="", fmt="%.7g")
         print(f"[flywheel_sysid] wrote {ext_path}")
-    # sysid_excite.py と同形式 (シム側で同一入力をリプレイするため)
+    # sysid_excite.py と同形式 (シム側で同一入力をリプレイするため)。
+    # torque モードはヘッダを変えて区別 (cmd1 列は τ [N·m])
     t_grid = np.arange(len(q_cmd_grid)) / args.rate
+    header = "t,tau_cmd" if args.mode == "torque" else "t,q_cmd"
     np.savetxt(excite_path, np.column_stack([t_grid, q_cmd_grid]),
-               delimiter=",", header="t,q_cmd", comments="", fmt="%.6g")
+               delimiter=",", header=header, comments="", fmt="%.6g")
 
     try:
         git_rev = subprocess.run(
@@ -244,9 +280,18 @@ def main():
                         help="imp_kd の期待値 [N·m·s/rad] (同上)")
     parser.add_argument("--skip-settings", action="store_true",
                         help="settings フェーズを飛ばす (transport=dummy 用)")
+    parser.add_argument("--mode", choices=["position", "torque"], default="position",
+                        help="position: 位置チャープ (PD 経由、加速度制限の影響を受ける) / "
+                             "torque: τ_FF のみ kp_scale=kv_scale=0 (裸のトルク応答)")
+    parser.add_argument("--tau-step", type=float, default=0.3,
+                        help="torque モード: パルス高さ [N·m]")
+    parser.add_argument("--tau-amp", type=float, default=0.3,
+                        help="torque モード: チャープ振幅 [N·m]")
     parser.add_argument("--out-dir",
                         default=os.path.join(REPO_ROOT, "sysid", "flywheel", "data"))
     args = parser.parse_args()
+    if args.mode == "torque" and "--f0" not in sys.argv:
+        args.f0 = 2.0  # 低周波トルクは速度が乗りすぎるため既定を引き上げ
 
     # config (dynamic ノードなのでシェルの ROBOT_CONFIG。相対パスはリポジトリルート基準)
     cfg_path = os.environ.get("ROBOT_CONFIG", "robot_config/fly_wheel.json")
@@ -261,12 +306,15 @@ def main():
         print("[flywheel_sysid] dummy transport: 位置/速度の窓ガードは無効")
 
     # 励起信号: --rate グリッド生成 → 1kHz へ ZOH (シムの sysid_record.py:86 と同一規約)
-    q_cmd_grid = build_excitation(args)
+    if args.mode == "torque":
+        q_cmd_grid = build_torque_excitation(args)
+    else:
+        q_cmd_grid = build_excitation(args)
     ratio = round(TICK_HZ / args.rate)
     cmd_1k = np.repeat(q_cmd_grid, ratio)
     n_total = len(cmd_1k)
-    print(f"[flywheel_sysid] excitation: {len(q_cmd_grid)} samples @{args.rate:g} Hz "
-          f"→ {n_total} ticks ({n_total / TICK_HZ:.1f} s)")
+    print(f"[flywheel_sysid] mode={args.mode} excitation: {len(q_cmd_grid)} samples "
+          f"@{args.rate:g} Hz → {n_total} ticks ({n_total / TICK_HZ:.1f} s)")
 
     q = np.empty(n_total)
     dq = np.empty(n_total)
@@ -326,10 +374,15 @@ def main():
             act = unpack_first_axis(ev)
             if act.fault != 0:
                 raise AbortRun(f"pre-roll 中に fault={act.fault}")
-            send_ref(node, AxisRef(motor_state=MOTOR_POSITION_PD, ref_val=0.0,
-                                   kp_scale=1.0, kv_scale=1.0))
+            if args.mode == "torque":
+                # τ=0 の FF のみ (kp/kv=0 → フリー回転で係合。加速度制限はバイパス)
+                send_ref(node, AxisRef(motor_state=MOTOR_POSITION_PD,
+                                       ref_val_2=0.0, kp_scale=0.0, kv_scale=0.0))
+            else:
+                send_ref(node, AxisRef(motor_state=MOTOR_POSITION_PD, ref_val=0.0,
+                                       kp_scale=1.0, kv_scale=1.0))
             pre += 1
-        if not is_dummy and abs(act.position) > 0.1:
+        if args.mode == "position" and not is_dummy and abs(act.position) > 0.1:
             raise AbortRun(f"pre-roll 後も位置が 0 に収束しない ({act.position:+.3f} rad)")
 
         # --- RUN: ガード → 記録 → 指令送信 (record-then-apply) ---
@@ -350,14 +403,21 @@ def main():
                 raise AbortRun(f"無応答 silent_ticks={act.silent_ticks} (k={k})")
             if not is_dummy and abs(act.velocity) > VEL_ABORT:
                 raise AbortRun(f"|velocity|={abs(act.velocity):.1f} > {VEL_ABORT} (k={k})")
-            if not is_dummy and abs(act.position) > POS_ABORT:
+            # torque モードは車輪が回り続けるので位置ガードは外す (速度ガードが保険)
+            if args.mode == "position" and not is_dummy and abs(act.position) > POS_ABORT:
                 raise AbortRun(f"|position|={abs(act.position):.2f} > {POS_ABORT} (k={k})")
             q[k] = act.position
             dq[k] = act.velocity
             tau[k] = act.torque
             cur_q[k] = act.cur_q
-            send_ref(node, AxisRef(motor_state=MOTOR_POSITION_PD, ref_val=cmd_1k[k],
-                                   kp_scale=1.0, kv_scale=1.0))
+            if args.mode == "torque":
+                # τ_FF のみ: cur_q = cmd×gear/torq_const (PD 項ゼロ、台形プロファイル非経由)
+                send_ref(node, AxisRef(motor_state=MOTOR_POSITION_PD,
+                                       ref_val_2=cmd_1k[k],
+                                       kp_scale=0.0, kv_scale=0.0))
+            else:
+                send_ref(node, AxisRef(motor_state=MOTOR_POSITION_PD, ref_val=cmd_1k[k],
+                                       kp_scale=1.0, kv_scale=1.0))
             k += 1
             if k % 5000 == 0:
                 print(f"[flywheel_sysid] {k}/{n_total} ({k / TICK_HZ:.0f} s)")
