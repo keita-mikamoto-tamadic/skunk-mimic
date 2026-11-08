@@ -99,10 +99,6 @@ int main() {
   const double max_vel = EnvDouble("RSARM_MAX_VEL", 0.25);
   const double elbow_min = EnvDouble("RSARM_ELBOW_MIN", -0.35);
   const double z_min = EnvDouble("RSARM_Z_MIN", -0.265);
-  // engage 後に自動降下する作業高さ。既定 = z_min (テーブル + 25 mm)。
-  // 初期姿勢 (肘 -90°) は tcp z = -0.200 と天板 +90 mm で高すぎるため。
-  // nan を渡すと無効 (実測高さのまま)
-  const double z_start = EnvDouble("RSARM_Z_START", -0.265);
   // キープアウト AABB のマージン (TCP 先端球 半径 ~15 mm + 余裕)
   const double keepout_margin = EnvDouble("RSARM_KEEPOUT_MARGIN", 0.02);
   // 肘構造物の半径 [m]。肘 (A400 原点) は FK で出る既知の点なので、
@@ -133,7 +129,11 @@ int main() {
 
   // 状態
   bool engaged = false;          // 最初の motor_status で実測から初期化したか
-  bool descending = false;       // engage 後、作業高さ (z_start) へ自動降下中
+  // 初期位置遷移 (mimic RCM の READY と同じ): servo on 時の実測を開始点に、
+  // config.initial_position へ interpolation_time [s] かけて線形補間する
+  bool homing = false;
+  double home_progress = 0.0;
+  Eigen::VectorXd q_home_start = Eigen::VectorXd::Zero(n);
   bool faulted = false;          // fault を見たら OFF を保持
   Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(n);
   Eigen::Vector3d goal = Eigen::Vector3d::Zero();
@@ -199,14 +199,43 @@ int main() {
     if (faulted) { send_all_off(); continue; }
 
     if (!engaged) {
-      // warm start: 実測角から開始し、目標 = 現在 TCP (係合時に跳ばない)
+      // servo on: 実測角から開始 (跳ばない)。どの姿勢にいても、まず初期位置へ
+      // interpolation_time かけて遷移する (mimic RCM READY と同じ手順)
       for (int i = 0; i < n; ++i) q_cmd[i] = acts[i].position;
-      goal = ik.FramePos(q_cmd);
-      goal_prev = goal;
+      q_home_start = q_cmd;
+      home_progress = 0.0;
+      homing = true;
       engaged = true;
-      descending = std::isfinite(z_start) && goal.z() > z_start;
-      std::cout << "rsarm_controller: engaged, tcp = (" << goal.x() << ", " << goal.y()
-                << ", " << goal.z() << ")" << std::endl;
+      const Eigen::Vector3d tcp0 = ik.FramePos(q_cmd);
+      std::cout << "rsarm_controller: servo on at tcp = (" << tcp0.x() << ", " << tcp0.y()
+                << ", " << tcp0.z() << ") — initial_position へ "
+                << config.interpolation_time << " s で遷移" << std::endl;
+    }
+
+    if (homing) {
+      // 初期位置への線形補間 (teleop 指令は無視。クランプ類も初期位置が安全前提で不使用)
+      home_progress = std::min(home_progress + dt / config.interpolation_time, 1.0);
+      for (int i = 0; i < n; ++i) {
+        q_cmd[i] = q_home_start[i]
+            + (config.axes[i].initial_position - q_home_start[i]) * home_progress;
+      }
+      if (home_progress >= 1.0) {
+        homing = false;
+        goal = ik.FramePos(q_cmd);
+        goal_prev = goal;
+        std::cout << "rsarm_controller: 初期位置到達, tcp = (" << goal.x() << ", "
+                  << goal.y() << ", " << goal.z() << ") — teleop 有効" << std::endl;
+      }
+      for (int i = 0; i < n; ++i) {
+        cmds[i] = AxisRef{};
+        cmds[i].motor_state = MotorState::POSITION;
+        cmds[i].ref_val = q_cmd[i];
+        cmds[i].kp_scale = 1.0;
+        cmds[i].kv_scale = 1.0;
+      }
+      ZeroCopySendStructArray(node, kOutputMotorCommands, cmds);
+      ++status_count;
+      continue;
     }
 
     // drive の staleness → 速度 0
@@ -215,14 +244,6 @@ int main() {
             ? Eigen::Vector3d(drive * max_vel) : Eigen::Vector3d::Zero();
     goal += v * dt;
 
-    // 作業高さへの自動降下 (max_vel/2 のレート)。高さキーを触ったら即キャンセル
-    if (descending) {
-      if (v.z() != 0.0 || goal.z() <= z_start) {
-        descending = false;
-      } else {
-        goal.z() = std::max(z_start, goal.z() - 0.5 * max_vel * dt);
-      }
-    }
 
     // 作業空間クランプ: z は独立にクランプし、xy は「その z での球の断面円」に射影する。
     // 球への 3D 射影だと境界で押し続けたとき接線方向 (上向き) に滑って z が勝手に
