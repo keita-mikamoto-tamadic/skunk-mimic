@@ -6,9 +6,7 @@
 # servo on → initial_position へ interpolation_time の遷移後にテレオペ有効。
 # 前提は dataflow_rsarm.yaml と同じ (キャリブ・imp ゲイン・CAN UP)。
 #
-# 起動:
-#   1) dora up && dora start dora_dataflow/dataflow_rsarm_xr.yaml
-#   2) cd docker_ws/xr_control && docker compose up cloudxr → docker compose up xr_input
+# 起動: bash scripts/xr_up.bash real (dora + cloudxr + xr_input 一括)。終了は scripts/xr_down.bash。
 _unstable_debug:
   enable_debug_inspection: true
 

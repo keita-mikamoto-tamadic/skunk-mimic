@@ -28,18 +28,17 @@ Quest ⇄ (Wi-Fi WebRTC) ⇄ cloudxr コンテナ (CloudXR ランタイム)
 ## 起動手順
 
 ```bash
-# 0) dataflow (ホスト)
-dora up && dora start dora_dataflow/dataflow_rsarm_xr_isaac.yaml   # 実機は dataflow_rsarm_xr.yaml
-
-# 1) CloudXR ランタイム + HMD レスセットアップ
-cd skunk-mimic/docker_ws/xr_control
-docker compose up cloudxr
-#    ログに [setup-oob] streaming confirmed ... sending poses が出れば OK
-#    (ヘッドセットのブラウザが自動で開き、証明書受理 → CONNECT まで押されている)
-
-# 2) XR 入力ノード (別ターミナル)
-docker compose up xr_input
+bash scripts/xr_up.bash isaac   # 実機は: bash scripts/xr_up.bash real
+#   → adb 確認 + prox_close / dora dataflow / cloudxr (streaming 自動待ち) / xr_input まで一括。
+#     isaac のときは最後に表示される view_rsarm.py コマンドを自分で起動する
+bash scripts/xr_down.bash       # 全部停止 (dora destroy + compose down + out/ 掃除)
 ```
+
+起動順は実は自由: xr_input は dataflow / cloudxr.env / XR セッションをそれぞれ待ち、
+切断されても dora 接続を保ったまま再接続する (`restart: unless-stopped` 付き)。
+手動でやるなら `dora up && dora start ...` → `docker compose up -d` の 2 手でよい。
+**注意: xr-input コンテナを止める/再起動すると dynamic ノード切断で dataflow ごと終了する** —
+xr_input を触ったら `dora start` もやり直す (xr_up.bash は毎回まとめて立てるので気にしなくてよい)。
 
 ## 操作 (右コントローラ)
 

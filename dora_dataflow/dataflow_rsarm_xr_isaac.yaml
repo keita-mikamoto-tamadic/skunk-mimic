@@ -6,12 +6,8 @@
 # dataflow_rsarm_isaac.yaml + XR 入力。クラッチ解放中は web GUI のキー操作も効く
 # (tcp_command は engaged の間だけ優先)。クランプ類 (到達球・z床・肘 veto)・初期位置遷移は共通。
 #
-# 起動:
-#   1) ホスト:  dora up && dora start dora_dataflow/dataflow_rsarm_xr_isaac.yaml
-#   2) コンテナ (isaaclab): isaaclab -p .../view_rsarm.py --bridge dora --viz newton_gl \
-#          --engine newton_mjwarp --dora_axes shoulder_pitch,shoulder_roll,shoulder_yaw,elbow_pitch
-#   3) XR:   cd docker_ws/xr_control && docker compose up cloudxr   (HMD レス: adb 自動セットアップ)
-#            streaming confirmed を確認 → docker compose up xr_input
+# 起動: bash scripts/xr_up.bash isaac (dora + cloudxr + xr_input 一括) → 表示される
+#   view_rsarm.py コマンドを isaaclab コンテナで自分で起動。終了は scripts/xr_down.bash。
 #   詳細・初回セットアップは docker_ws/xr_control/README.md
 _unstable_debug:
   enable_debug_inspection: true

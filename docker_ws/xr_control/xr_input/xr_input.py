@@ -82,7 +82,9 @@ _C_ROT = Rotation.from_matrix(_C)
 def load_cloudxr_env(cloudxr_dir: str) -> None:
     env_file = Path(cloudxr_dir) / "run" / "cloudxr.env"
     if not env_file.is_file():
-        raise RuntimeError(f"{env_file} が無い: 先に CloudXR ランタイム (compose の cloudxr) を起動")
+        print(f"[xr_input] {env_file} 待ち (CloudXR ランタイム未起動でも先に起動してよい)…")
+        while not env_file.is_file():
+            time.sleep(2.0)
     for line in env_file.read_text().splitlines():
         parts = shlex.split(line)
         if len(parts) == 2 and parts[0] == "export" and "=" in parts[1]:
@@ -120,14 +122,15 @@ def main():
     import pyarrow as pa
     from dora import Node
 
-    node = Node(os.environ.get("XR_NODE_ID", "xr_input"))
-
-    controllers = ControllersSource(name="controllers")
-    head = HeadSource(name="head")
-    pipeline = OutputCombiner({
-        "right": controllers.output(ControllersSource.RIGHT),
-        "head": head.output("head"),
-    })
+    # dataflow がまだ無くても待つ (起動順フリー化)
+    node_id = os.environ.get("XR_NODE_ID", "xr_input")
+    node = None
+    while node is None:
+        try:
+            node = Node(node_id)
+        except RuntimeError:
+            print(f"[xr_input] dataflow 待ち (dynamic ノード `{node_id}` を持つ dataflow が未起動)…")
+            time.sleep(2.0)
 
     # テレオペ状態
     engaged = False
@@ -144,72 +147,98 @@ def main():
                                engaged=engaged_flag)
         node.send_output("tcp_command", pa.array(np.frombuffer(buf, dtype=np.uint8)))
 
-    period = 1.0 / rate_hz
-    print(f"[xr_input] CloudXR ランタイムへ接続中… (rate {rate_hz:g} Hz, scale {pos_scale}, "
-          f"torso 基準 {'ON' if use_torso else 'OFF'})")
-    with TeleopSession(TeleopSessionConfig(app_name="xr_input", pipeline=pipeline)) as session:
-        print("[xr_input] 接続。右グリップでクラッチ係合")
-        while True:
-            t0 = time.monotonic()
+    stopped = False
 
-            # dora 入力 (tcp_state) を非ブロッキングで回収。STOP で終了
-            stop = False
-            while (event := node.try_recv()) is not None:
-                if event["type"] == "STOP":
-                    stop = True
+    def drain_dora():
+        # dora 入力 (tcp_state) を非ブロッキングで回収。STOP で stopped を立てる
+        nonlocal stopped, ee_now
+        while (event := node.try_recv()) is not None:
+            if event["type"] == "STOP":
+                stopped = True
+                return
+            if event["type"] == "INPUT" and event["id"] == "tcp_state":
+                ts = tcp_state.unpack(bytes(event["value"].to_numpy(zero_copy_only=False)))
+                ee_now = np.array([ts.x, ts.y, ts.z])
+
+    def run_session():
+        # XR セッション 1 回分。ランタイム切断などの例外は呼び出し側でリトライ
+        nonlocal engaged, scale_active, p_c0, p_ee0, p_target, R_xr_to_base
+        controllers = ControllersSource(name="controllers")
+        head = HeadSource(name="head")
+        pipeline = OutputCombiner({
+            "right": controllers.output(ControllersSource.RIGHT),
+            "head": head.output("head"),
+        })
+        period = 1.0 / rate_hz
+        with TeleopSession(TeleopSessionConfig(app_name="xr_input", pipeline=pipeline)) as session:
+            print("[xr_input] 接続。右グリップでクラッチ係合")
+            while not stopped:
+                t0 = time.monotonic()
+                drain_dora()
+                if stopped:
                     break
-                if event["type"] == "INPUT" and event["id"] == "tcp_state":
-                    ts = tcp_state.unpack(bytes(event["value"].to_numpy(zero_copy_only=False)))
-                    ee_now = np.array([ts.x, ts.y, ts.z])
-            if stop:
-                break
 
-            result = session.step()
-            ctrl = result["right"]
-            head_r = result["head"]
-            squeeze = 0.0 if ctrl.is_none else float(ctrl[C.SQUEEZE_VALUE])
-            fine = (not ctrl.is_none) and float(ctrl[C.SECONDARY_CLICK]) > 0.5
+                result = session.step()
+                ctrl = result["right"]
+                head_r = result["head"]
+                squeeze = 0.0 if ctrl.is_none else float(ctrl[C.SQUEEZE_VALUE])
+                fine = (not ctrl.is_none) and float(ctrl[C.SECONDARY_CLICK]) > 0.5
 
-            if squeeze < clutch_th or ctrl.is_none or not bool(ctrl[C.GRIP_IS_VALID]):
-                if engaged:
-                    print("[xr_input] クラッチ解放")
-                engaged = False
-                send(0, p_target)
-            else:
-                p_c, R_c = xr_to_robot(ctrl[C.GRIP_POSITION], ctrl[C.GRIP_ORIENTATION])
-                if use_torso and not head_r.is_none and bool(head_r[H.IS_VALID]):
-                    # ヘッドセットのヨー基準 (体の向きを変えてもロボットが動かない)
-                    p_h, R_h = xr_to_robot(head_r[H.POSITION], head_r[H.ORIENTATION])
-                    fwd_h = R_h.apply([1.0, 0.0, 0.0])
-                    R_torso_inv = Rotation.from_euler("z", -np.arctan2(fwd_h[1], fwd_h[0]))
-                    p_c = R_torso_inv.apply(p_c - p_h)
-                    R_c = R_torso_inv * R_c
+                if squeeze < clutch_th or ctrl.is_none or not bool(ctrl[C.GRIP_IS_VALID]):
+                    if engaged:
+                        print("[xr_input] クラッチ解放")
+                    engaged = False
+                    send(0, p_target)
+                else:
+                    p_c, R_c = xr_to_robot(ctrl[C.GRIP_POSITION], ctrl[C.GRIP_ORIENTATION])
+                    if use_torso and not head_r.is_none and bool(head_r[H.IS_VALID]):
+                        # ヘッドセットのヨー基準 (体の向きを変えてもロボットが動かない)
+                        p_h, R_h = xr_to_robot(head_r[H.POSITION], head_r[H.ORIENTATION])
+                        fwd_h = R_h.apply([1.0, 0.0, 0.0])
+                        R_torso_inv = Rotation.from_euler("z", -np.arctan2(fwd_h[1], fwd_h[0]))
+                        p_c = R_torso_inv.apply(p_c - p_h)
+                        R_c = R_torso_inv * R_c
 
-                if not engaged:
-                    if ee_now is None:
-                        # TCP 現在値が来るまで係合できない (dataflow 側の tcp_state 配線を確認)
-                        send(0, p_target)
-                    else:
-                        fwd = R_c.apply([1.0, 0.0, 0.0])
-                        heading = np.arctan2(fwd[1], fwd[0])
-                        R_xr_to_base = Rotation.from_euler("z", -heading)
-                        p_c0, p_ee0 = p_c.copy(), ee_now.copy()
-                        p_target = ee_now.copy()
-                        scale_active = fine_scale if fine else pos_scale
-                        engaged = True
-                        print(f"[xr_input] クラッチ係合 (tcp {ee_now.round(3).tolist()}, "
-                              f"scale {scale_active})")
-                if engaged:
-                    scale = fine_scale if fine else pos_scale
-                    if scale != scale_active:
-                        # スケール切替は現在目標から継続 (跳ばない)
-                        p_ee0, p_c0, scale_active = p_target.copy(), p_c.copy(), scale
-                    p_target = p_ee0 + scale_active * R_xr_to_base.apply(p_c - p_c0)
-                    if lock_z:
-                        p_target[2] = p_ee0[2]  # 係合時の高さを維持 (高さは web GUI 側で操作)
-                    send(1, p_target)
+                    if not engaged:
+                        if ee_now is None:
+                            # TCP 現在値が来るまで係合できない (dataflow 側の tcp_state 配線を確認)
+                            send(0, p_target)
+                        else:
+                            fwd = R_c.apply([1.0, 0.0, 0.0])
+                            heading = np.arctan2(fwd[1], fwd[0])
+                            R_xr_to_base = Rotation.from_euler("z", -heading)
+                            p_c0, p_ee0 = p_c.copy(), ee_now.copy()
+                            p_target = ee_now.copy()
+                            scale_active = fine_scale if fine else pos_scale
+                            engaged = True
+                            print(f"[xr_input] クラッチ係合 (tcp {ee_now.round(3).tolist()}, "
+                                  f"scale {scale_active})")
+                    if engaged:
+                        scale = fine_scale if fine else pos_scale
+                        if scale != scale_active:
+                            # スケール切替は現在目標から継続 (跳ばない)
+                            p_ee0, p_c0, scale_active = p_target.copy(), p_c.copy(), scale
+                        p_target = p_ee0 + scale_active * R_xr_to_base.apply(p_c - p_c0)
+                        if lock_z:
+                            p_target[2] = p_ee0[2]  # 係合時の高さを維持 (高さは web GUI 側で操作)
+                        send(1, p_target)
 
-            time.sleep(max(0.0, period - (time.monotonic() - t0)))
+                time.sleep(max(0.0, period - (time.monotonic() - t0)))
+
+
+    print(f"[xr_input] CloudXR ランタイムへ接続中… (rate {rate_hz:g} Hz, scale {pos_scale}, "
+          f"torso 基準 {'ON' if use_torso else 'OFF'}, z 固定 {'ON' if lock_z else 'OFF'})")
+    while not stopped:
+        try:
+            run_session()
+        except Exception as e:  # ランタイム切断・OpenXR 失敗など。dora 接続は維持したまま再試行
+            engaged = False
+            send(0, p_target)
+            print(f"[xr_input] XR セッション失敗/切断: {e} — 5 秒後に再接続")
+            t_retry = time.monotonic()
+            while not stopped and time.monotonic() - t_retry < 5.0:
+                drain_dora()
+                time.sleep(0.2)
 
     send(0, p_target)
     print("[xr_input] 終了")

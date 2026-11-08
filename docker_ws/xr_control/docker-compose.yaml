@@ -8,9 +8,9 @@
 #   xr_input — dora 動的ノード。~/.cloudxr 経由で OpenXR クライアントとして attach し、
 #              右グリップ=クラッチのテレオペで tcp_command を送る (dataflow_rsarm_xr*.yaml)。
 #
-# 起動順: dora dataflow → cloudxr → (streaming confirmed を確認) → xr_input
-#   docker compose up cloudxr        # 初回のみ別途 --accept-eula (README 参照)
-#   docker compose up xr_input
+# 起動順は自由 (xr_input は cloudxr.env / dataflow / XR セッションをそれぞれ待ち、
+# 切断時も dora 接続を維持したまま再接続する)。通常は scripts/xr_up.bash を使う。
+# 初回のみ別途 --accept-eula (README 参照)。
 #
 # ~/.cloudxr はホストと同じ絶対パスでマウントする (cloudxr.env にホストパスが書かれるため)。
 
@@ -19,6 +19,7 @@ services:
     build: .
     image: xr-control
     container_name: xr-cloudxr
+    restart: unless-stopped
     network_mode: host
     volumes:
       - ${HOME}/.cloudxr:${HOME}/.cloudxr
@@ -36,6 +37,7 @@ services:
   xr_input:
     image: xr-control
     container_name: xr-input
+    restart: unless-stopped
     network_mode: host
     environment:
       - CLOUDXR_DIR=${HOME}/.cloudxr
