@@ -41,3 +41,15 @@ def pack_estimated_state(rec):
 
 def unpack_estimated_state(buf, offset=0):
     return EstimatedState(*struct.unpack_from(ESTIMATED_STATE_FMT, buf, offset))
+
+TCP_STATE_FMT = "<ddddddddddd"
+TCP_STATE_SIZE = struct.calcsize(TCP_STATE_FMT)  # 88
+TCP_STATE_FIELDS = ['timestamp', 'x', 'y', 'z', 'goal_x', 'goal_y', 'goal_z', 'center_x', 'center_y', 'center_z', 'r_max']
+TcpState = namedtuple("TcpState", TCP_STATE_FIELDS)
+TcpState.__new__.__defaults__ = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,)
+
+def pack_tcp_state(rec):
+    return struct.pack(TCP_STATE_FMT, *rec)
+
+def unpack_tcp_state(buf, offset=0):
+    return TcpState(*struct.unpack_from(TCP_STATE_FMT, buf, offset))

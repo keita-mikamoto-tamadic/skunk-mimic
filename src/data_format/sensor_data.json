@@ -138,6 +138,67 @@
           "doc": "s [m] ボディ前進距離 (EKF の位置状態。RUN 開始からの積分なので原点は起動時、ドリフト観察用)"
         }
       ]
+    },
+    {
+      "name": "TcpState",
+      "doc": "rsarm_controller → rsarm_web_input: TCP 状態と作業空間 (GUI 描画用。幾何の正本はコントローラ)",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "double",
+          "doc": "送信時刻 [s] (steady clock)"
+        },
+        {
+          "name": "x",
+          "type": "double",
+          "doc": "TCP 実測 x [m] (指令角の FK)"
+        },
+        {
+          "name": "y",
+          "type": "double",
+          "doc": "TCP 実測 y [m]"
+        },
+        {
+          "name": "z",
+          "type": "double",
+          "doc": "TCP 実測 z [m]"
+        },
+        {
+          "name": "goal_x",
+          "type": "double",
+          "doc": "TCP 目標 x [m]"
+        },
+        {
+          "name": "goal_y",
+          "type": "double",
+          "doc": "TCP 目標 y [m]"
+        },
+        {
+          "name": "goal_z",
+          "type": "double",
+          "doc": "TCP 目標 z [m]"
+        },
+        {
+          "name": "center_x",
+          "type": "double",
+          "doc": "作業球中心 (肩交点 P) x [m]"
+        },
+        {
+          "name": "center_y",
+          "type": "double",
+          "doc": "P y [m]"
+        },
+        {
+          "name": "center_z",
+          "type": "double",
+          "doc": "P z [m]"
+        },
+        {
+          "name": "r_max",
+          "type": "double",
+          "doc": "作業球半径 [m] (肘伸び切りマージン込み)"
+        }
+      ]
     }
   ]
 }

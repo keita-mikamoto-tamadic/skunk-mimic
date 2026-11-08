@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>RSARM teleop</title>
+<style>
+  body { background:#15181c; color:#d8dee4; font-family:system-ui,sans-serif; margin:16px; }
+  h1 { font-size:1.1rem; margin:0 0 10px; }
+  #status { color:#9aa4ae; font-size:0.9rem; white-space:pre; margin-bottom:8px; }
+  canvas { background:#0d0f12; border:1px solid #2a2f36; border-radius:6px; }
+  #legend { color:#9aa4ae; font-size:0.8rem; margin-top:6px; }
+  kbd { background:#2a2f36; border-radius:4px; padding:1px 6px; }
+</style>
+</head>
+<body>
+<h1>RSARM テレオペ (dora)</h1>
+<div id="status">--</div>
+<canvas id="plot" width="560" height="560"></canvas>
+<div id="legend">
+  <kbd>↑</kbd><kbd>↓</kbd> = ±x / <kbd>←</kbd><kbd>→</kbd> = ±y / <kbd>W</kbd><kbd>S</kbd> = ±z
+  — 緑 = TCP (軌跡付き) / 橙十字 = 目標 / 白円 = 到達半径 (現在高さでの断面)。上 = +x [m]
+</div>
+<script>
+const cv = document.getElementById("plot"), cx = cv.getContext("2d");
+let trail = [];
+const SCALE = cv.width / 0.9;
+function toPx(x, y) { return [cv.width / 2 - y * SCALE, cv.height / 2 - x * SCALE]; }
+
+// --- キー入力 → 押下状態 → 100 ms ごとに POST /drive ---
+const held = new Set();
+const KEYS = { ArrowUp:"+x", ArrowDown:"-x", ArrowLeft:"+y", ArrowRight:"-y", w:"+z", s:"-z", W:"+z", S:"-z" };
+addEventListener("keydown", e => { const k = KEYS[e.key]; if (k) { held.add(k); e.preventDefault(); } });
+addEventListener("keyup",   e => { const k = KEYS[e.key]; if (k) { held.delete(k); e.preventDefault(); } });
+addEventListener("blur",    () => held.clear());
+function axis(p, m) { return (held.has(p) ? 1 : 0) - (held.has(m) ? 1 : 0); }
+setInterval(() => {
+  fetch("/drive", { method: "POST", body: JSON.stringify(
+    { x: axis("+x","-x"), y: axis("+y","-y"), z: axis("+z","-z") }) }).catch(() => {});
+}, 100);
+
+// --- 状態ポーリング + 描画 ---
+async function poll() {
+  let st;
+  try { st = await (await fetch("/state")).json(); }
+  catch (e) { document.getElementById("status").textContent = "接続なし"; return; }
+  if (!st.tcp) { document.getElementById("status").textContent = "tcp_state 待ち…"; return; }
+
+  trail.push([st.tcp[0], st.tcp[1]]);
+  if (trail.length > 400) trail.shift();
+  document.getElementById("status").textContent =
+    `tcp  (${st.tcp.map(v => v.toFixed(3)).join(", ")}) m\n` +
+    `goal (${st.goal.map(v => v.toFixed(3)).join(", ")}) m`;
+
+  cx.clearRect(0, 0, cv.width, cv.height);
+  // 到達半径: 現在の tcp 高さでの球の断面円
+  const dz = st.tcp[2] - st.P[2];
+  const r2 = st.r_max * st.r_max - dz * dz;
+  if (r2 > 0) {
+    const [wx, wy] = toPx(st.P[0], st.P[1]);
+    cx.strokeStyle = "#aab4be"; cx.setLineDash([6, 5]);
+    cx.beginPath(); cx.arc(wx, wy, Math.sqrt(r2) * SCALE, 0, 6.283); cx.stroke();
+    cx.setLineDash([]);
+  }
+  cx.strokeStyle = "#242a31";
+  cx.beginPath(); cx.moveTo(cv.width/2, 0); cx.lineTo(cv.width/2, cv.height);
+  cx.moveTo(0, cv.height/2); cx.lineTo(cv.width, cv.height/2); cx.stroke();
+  // 目標 (橙十字)
+  const [gx, gy] = toPx(st.goal[0], st.goal[1]);
+  cx.strokeStyle = "#ffb74d"; cx.lineWidth = 2;
+  cx.beginPath(); cx.moveTo(gx - 8, gy); cx.lineTo(gx + 8, gy);
+  cx.moveTo(gx, gy - 8); cx.lineTo(gx, gy + 8); cx.stroke();
+  cx.lineWidth = 1;
+  // TCP 軌跡 + 現在点
+  cx.strokeStyle = "#4caf50";
+  cx.beginPath();
+  trail.forEach(([x, y], i) => { const [px, py] = toPx(x, y); i ? cx.lineTo(px, py) : cx.moveTo(px, py); });
+  cx.stroke();
+  const [tx, ty] = toPx(st.tcp[0], st.tcp[1]);
+  cx.fillStyle = "#4caf50";
+  cx.beginPath(); cx.arc(tx, ty, 6, 0, 6.283); cx.fill();
+}
+setInterval(poll, 100);
+</script>
+</body>
+</html>

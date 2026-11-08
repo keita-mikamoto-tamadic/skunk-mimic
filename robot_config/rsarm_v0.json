@@ -1,0 +1,59 @@
+{
+  "robot_name": "rsarm_v0",
+  "transport": "socketcan",
+  "protocol": "foctive",
+  "comm_ch": ["can0"],
+  "axis_count": 4,
+  "interpolation_time": 3.0,
+  "model_urdf": "robot_file/rsarm_v0/rsarm.urdf",
+  "axes": [
+    {
+      "index": 0,
+      "name": "shoulder_pitch",
+      "device_id": 1,
+      "comm_ch": 0,
+      "motdir": 1,
+      "initial_position": 0.0,
+      "reset_position": 0.0,
+      "velocity_limit": 20.0,
+      "accel_limit": 500.0,
+      "torque_limit": 5.0
+    },
+    {
+      "index": 1,
+      "name": "shoulder_roll",
+      "device_id": 2,
+      "comm_ch": 0,
+      "motdir": 1,
+      "initial_position": 0.0,
+      "reset_position": 0.0,
+      "velocity_limit": 20.0,
+      "accel_limit": 500.0,
+      "torque_limit": 5.0
+    },
+    {
+      "index": 2,
+      "name": "shoulder_yaw",
+      "device_id": 3,
+      "comm_ch": 0,
+      "motdir": 1,
+      "initial_position": 0.0,
+      "reset_position": 0.0,
+      "velocity_limit": 20.0,
+      "accel_limit": 500.0,
+      "torque_limit": 5.0
+    },
+    {
+      "index": 3,
+      "name": "elbow_pitch",
+      "device_id": 4,
+      "comm_ch": 0,
+      "motdir": 1,
+      "initial_position": -1.5708,
+      "reset_position": 0.0,
+      "velocity_limit": 20.0,
+      "accel_limit": 500.0,
+      "torque_limit": 5.0
+    }
+  ]
+}

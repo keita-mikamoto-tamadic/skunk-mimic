@@ -69,3 +69,30 @@ static_assert(offsetof(EstimatedState, yaw) == 8, "EstimatedState.yaw offset mis
 static_assert(offsetof(EstimatedState, yaw_rate) == 16, "EstimatedState.yaw_rate offset mismatch vs sensor_data.json");
 static_assert(offsetof(EstimatedState, position) == 24, "EstimatedState.position offset mismatch vs sensor_data.json");
 
+// rsarm_controller → rsarm_web_input: TCP 状態と作業空間 (GUI 描画用。幾何の正本はコントローラ)
+struct TcpState {
+    double timestamp;  // 送信時刻 [s] (steady clock)
+    double x;  // TCP 実測 x [m] (指令角の FK)
+    double y;  // TCP 実測 y [m]
+    double z;  // TCP 実測 z [m]
+    double goal_x;  // TCP 目標 x [m]
+    double goal_y;  // TCP 目標 y [m]
+    double goal_z;  // TCP 目標 z [m]
+    double center_x;  // 作業球中心 (肩交点 P) x [m]
+    double center_y;  // P y [m]
+    double center_z;  // P z [m]
+    double r_max;  // 作業球半径 [m] (肘伸び切りマージン込み)
+};
+static_assert(sizeof(TcpState) == 88, "TcpState size mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, timestamp) == 0, "TcpState.timestamp offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, x) == 8, "TcpState.x offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, y) == 16, "TcpState.y offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, z) == 24, "TcpState.z offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, goal_x) == 32, "TcpState.goal_x offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, goal_y) == 40, "TcpState.goal_y offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, goal_z) == 48, "TcpState.goal_z offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, center_x) == 56, "TcpState.center_x offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, center_y) == 64, "TcpState.center_y offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, center_z) == 72, "TcpState.center_z offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, r_max) == 80, "TcpState.r_max offset mismatch vs sensor_data.json");
+

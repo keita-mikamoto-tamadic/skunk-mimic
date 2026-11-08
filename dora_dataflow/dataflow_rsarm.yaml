@@ -1,0 +1,54 @@
+# RSARM 実機: TCP テレオペ (FOCTIVE/can0, RCM バイパス)
+#
+#   rsarm_controller ──motor_commands──▶ device_control_manager ⇄ can0
+#   device_control_manager ──motor_status──▶ rsarm_controller   (frame_ik: URDF 位置 IK)
+#
+# dataflow_rsarm_isaac.yaml のデバイス側を本物の DCM にしたもの。制御側は同一バイナリ。
+# POSITION 指令は FOCTIVE ではインピーダンス制御にマップされる (imp_kp/imp_kd は
+# foctive_web_gui で設定済みであること)。fault 検出で rsarm_controller が全軸 OFF に落とす。
+#
+# 前提:
+#   - can0 が UP (bash scripts/can_setup.bash または bash scripts/usbcan_setup.bash)
+#   - 各モータの電気角キャリブ・imp ゲイン設定済み (dataflow_foctive_control.yaml の GUI)
+#
+# 起動:
+#   dora up && dora start dora_dataflow/dataflow_rsarm.yaml
+_unstable_debug:
+  enable_debug_inspection: true
+
+nodes:
+
+  - id: rsarm_controller
+    path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      motor_status: device_control_manager/motor_status
+      drive_command: rsarm_web_input/drive_command
+    outputs:
+      - motor_commands
+      - tcp_state
+
+  - id: device_control_manager
+    path: ../src/cpp/node/device_control_manager/build/device_control_manager
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      tick: dora/timer/millis/3
+      motor_commands: rsarm_controller/motor_commands
+    outputs:
+      - motor_status
+      - imu_data
+      - latency
+      - settings_result
+      - param_dump
+
+  # ブラウザ GUI (キー入力 → drive_command / TCP XY プロット)。http://<host>:8795/
+  - id: rsarm_web_input
+    path: ../src/python/run_node.bash
+    args: rsarm_web_input/rsarm_web_input.py
+    inputs:
+      tick: dora/timer/millis/20
+      tcp_state: rsarm_controller/tcp_state
+    outputs:
+      - drive_command

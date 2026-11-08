@@ -29,6 +29,7 @@ RobotConfig Parse(const std::string& json_str) {
   config.protocol = j.value("protocol", "moteus");
   config.controller = j.value("controller", "angle_pid");
   config.model_mjcf = j.value("model_mjcf", "");
+  config.model_urdf = j.value("model_urdf", "");
   config.comm_ch = j.value("comm_ch", std::vector<std::string>{"can0"});
   {
     auto rpy = j.value("imu_mount_rpy_deg", std::vector<double>{0.0, 0.0, 0.0});

@@ -1,0 +1,52 @@
+# RSARM × Isaac Sim (docker_isaaclab): TCP テレオペのシミュレーション
+#
+#   rsarm_controller ──motor_commands──▶ isaac_sim ──motor_status──▶ rsarm_controller
+#   (frame_ik: URDF 位置 IK, RCM バイパス)
+#
+# drive_command の読み替え (rsarm_controller): forward → TCP +x, yaw → +y, height → +z。
+# デバイス側はコンテナ内の Isaac Lab (sim_base/dora_bridge.py): view_rsarm.py --bridge dora が
+# dynamic ノード isaac_sim として attach し、AxisRef[] を関節位置目標に、関節状態を AxisAct[] にする。
+# dora はホスト daemon (コンテナは network_mode: host + 同一コミットのソースビルド)。
+#
+# 起動:
+#   1) ホスト:  dora up && dora start dora_dataflow/dataflow_rsarm_isaac.yaml
+#   2) コンテナ: cd skunk-mimic/docker_ws/docker_isaaclab && docker compose exec isaaclab bash
+#      isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/view_rsarm.py \
+#          --bridge dora --engine newton_mjwarp --viz newton_gl \
+#          --dora_axes shoulder_pitch,shoulder_roll,shoulder_yaw,elbow_pitch
+#      (--dora_axes は robot_config の軸順。省略時は Isaac の関節順になり一致保証が無い)
+#
+# 実機版は dataflow_rsarm.yaml (isaac_sim → device_control_manager 差し替えのみ)。
+_unstable_debug:
+  enable_debug_inspection: true
+
+nodes:
+
+  - id: rsarm_controller
+    path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      motor_status: isaac_sim/motor_status
+      drive_command: rsarm_web_input/drive_command
+    outputs:
+      - motor_commands
+      - tcp_state
+
+  # docker_isaaclab 内で view_rsarm.py --bridge dora として手動起動 (dynamic)
+  - id: isaac_sim
+    path: dynamic
+    inputs:
+      motor_commands: rsarm_controller/motor_commands
+    outputs:
+      - motor_status
+
+  # ブラウザ GUI (キー入力 → drive_command / TCP XY プロット)。http://<host>:8795/
+  - id: rsarm_web_input
+    path: ../src/python/run_node.bash
+    args: rsarm_web_input/rsarm_web_input.py
+    inputs:
+      tick: dora/timer/millis/20
+      tcp_state: rsarm_controller/tcp_state
+    outputs:
+      - drive_command
