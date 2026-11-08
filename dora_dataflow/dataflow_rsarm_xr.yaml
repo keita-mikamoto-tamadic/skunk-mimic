@@ -19,6 +19,7 @@ nodes:
     inputs:
       motor_status: device_control_manager/motor_status
       drive_command: rsarm_web_input/drive_command
+      home_command: rsarm_web_input/home_command
       tcp_command: xr_input/tcp_command
     outputs:
       - motor_commands
@@ -51,5 +52,7 @@ nodes:
     inputs:
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
+      motor_status: device_control_manager/motor_status
     outputs:
       - drive_command
+      - home_command

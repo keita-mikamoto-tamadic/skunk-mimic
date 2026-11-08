@@ -10,10 +10,25 @@
   canvas { background:#0d0f12; border:1px solid #2a2f36; border-radius:6px; }
   #legend { color:#9aa4ae; font-size:0.8rem; margin-top:6px; }
   kbd { background:#2a2f36; border-radius:4px; padding:1px 6px; }
+  #rec { margin:0 0 10px; }
+  #rec button { font-size:0.95rem; padding:6px 14px; margin-right:8px; border-radius:6px;
+                border:1px solid #2a2f36; background:#20252b; color:#d8dee4; cursor:pointer; }
+  #rec button:disabled { opacity:0.35; cursor:default; }
+  #b_start:not(:disabled) { border-color:#e05d5d; color:#ff8a8a; }
+  #b_goal:not(:disabled)  { border-color:#4caf50; color:#8fdf92; }
+  #recinfo { color:#9aa4ae; font-size:0.9rem; margin-left:6px; }
+  .on { color:#ff8a8a; }
 </style>
 </head>
 <body>
 <h1>RSARM テレオペ (dora)</h1>
+<div id="rec">
+  <button id="b_start" onclick="post('/start')">● スタート</button>
+  <button id="b_goal"  onclick="post('/goal')" disabled>■ ゴール (保存)</button>
+  <button id="b_abort" onclick="post('/abort')" disabled>✕ 破棄</button>
+  <button id="b_home"  onclick="post('/home')">⌂ 初期姿勢</button>
+  <span id="recinfo"></span>
+</div>
 <div id="status">--</div>
 <canvas id="plot" width="560" height="560"></canvas>
 <div id="legend">
@@ -21,6 +36,8 @@
   — 緑 = TCP (軌跡付き) / 橙十字 = 目標 / 白円 = 到達半径 (現在高さでの断面)。上 = +x [m]
 </div>
 <script>
+function post(p) { fetch(p, { method: "POST" }).catch(() => {}); }
+
 const cv = document.getElementById("plot"), cx = cv.getContext("2d");
 let trail = [];
 const SCALE = cv.width / 0.9;
@@ -50,6 +67,14 @@ async function poll() {
   document.getElementById("status").textContent =
     `tcp  (${st.tcp.map(v => v.toFixed(3)).join(", ")}) m\n` +
     `goal (${st.goal.map(v => v.toFixed(3)).join(", ")}) m`;
+
+  // 記録ボタン状態
+  document.getElementById("b_start").disabled = st.recording;
+  document.getElementById("b_goal").disabled = !st.recording;
+  document.getElementById("b_abort").disabled = !st.recording;
+  document.getElementById("recinfo").innerHTML = st.recording
+    ? `<span class="on">● 記録中 ${st.n_samples} サンプル</span> / 保存済み ${st.episodes}`
+    : `保存済み ${st.episodes} エピソード`;
 
   cx.clearRect(0, 0, cv.width, cv.height);
   // 到達半径: 現在の tcp 高さでの球の断面円

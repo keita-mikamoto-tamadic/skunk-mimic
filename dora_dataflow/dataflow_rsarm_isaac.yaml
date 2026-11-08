@@ -29,6 +29,7 @@ nodes:
     inputs:
       motor_status: isaac_sim/motor_status
       drive_command: rsarm_web_input/drive_command
+      home_command: rsarm_web_input/home_command
     outputs:
       - motor_commands
       - tcp_state
@@ -48,5 +49,7 @@ nodes:
     inputs:
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
+      motor_status: isaac_sim/motor_status
     outputs:
       - drive_command
+      - home_command

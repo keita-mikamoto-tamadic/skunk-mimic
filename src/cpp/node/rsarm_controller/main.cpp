@@ -49,6 +49,7 @@ namespace {
 constexpr const char* kInputMotorStatus = "motor_status";
 constexpr const char* kInputDriveCommand = "drive_command";
 constexpr const char* kInputTcpCommand = "tcp_command";    // XR クラッチテレオペ (絶対位置)
+constexpr const char* kInputHomeCommand = "home_command";  // GUI の初期姿勢ボタン (再ホーミング)
 constexpr const char* kOutputMotorCommands = "motor_commands";
 constexpr const char* kOutputTcpState = "tcp_state";  // GUI 描画用 (約 100 Hz に間引き)
 
@@ -192,6 +193,17 @@ int main() {
       tcp_cmd << tc.x, tc.y, tc.z;
       tcp_cmd_engaged = tc.engaged != 0;
       tcp_cmd_rx_time = NowSec();
+      continue;
+    }
+    if (id == kInputHomeCommand) {
+      // どの姿勢からでも servo on 時と同じ補間で initial_position へ戻る
+      if (engaged && !homing && !faulted) {
+        q_home_start = q_cmd;
+        home_progress = 0.0;
+        homing = true;
+        std::cout << "rsarm_controller: 初期姿勢へ再遷移 ("
+                  << config.interpolation_time << " s)" << std::endl;
+      }
       continue;
     }
     if (id != kInputMotorStatus) continue;
