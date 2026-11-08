@@ -1,0 +1,57 @@
+# XR テレオペ: Quest (CloudXR) → dora → isaacsim / 実機
+#
+#   cloudxr  — CloudXR ランタイム。--setup-oob が USB adb (ホストの adb サーバ) 経由で
+#              ヘッドセットのブラウザを開き、証明書受理 → CONNECT まで自動化するので
+#              HMD を一度も被らずにセットアップできる (首から下げてコントローラだけ使う)。
+#              前提: ホストで `adb devices` にヘッドセットが 1 台 device 状態で見えること。
+#              Quest は近接センサが露出していると眠るので、センサをテープ等で塞いでおく。
+#   xr_input — dora 動的ノード。~/.cloudxr 経由で OpenXR クライアントとして attach し、
+#              右グリップ=クラッチのテレオペで tcp_command を送る (dataflow_rsarm_xr*.yaml)。
+#
+# 起動順: dora dataflow → cloudxr → (streaming confirmed を確認) → xr_input
+#   docker compose up cloudxr        # 初回のみ別途 --accept-eula (README 参照)
+#   docker compose up xr_input
+#
+# ~/.cloudxr はホストと同じ絶対パスでマウントする (cloudxr.env にホストパスが書かれるため)。
+
+services:
+  cloudxr:
+    build: .
+    image: xr-control
+    container_name: xr-cloudxr
+    network_mode: host
+    volumes:
+      - ${HOME}/.cloudxr:${HOME}/.cloudxr
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu ]
+    command: python -m isaacteleop.cloudxr --cloudxr-install-dir ${HOME}/.cloudxr --setup-oob
+    stdin_open: true
+    tty: true
+
+  xr_input:
+    image: xr-control
+    container_name: xr-input
+    network_mode: host
+    environment:
+      - CLOUDXR_DIR=${HOME}/.cloudxr
+      # XR_POS_SCALE / XR_FINE_SCALE / XR_USE_TORSO / XR_RATE_HZ は xr_input.py 参照
+    volumes:
+      - ${HOME}/.cloudxr:${HOME}/.cloudxr
+      - ./xr_input:/workspace/xr_input:ro
+      # skunk-mimic の構造体正本 (TcpCommand/TcpState レイアウトを実行時に導出 — ドリフト不能)
+      - ../../src/data_format:/workspace/skunk_data_format:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu ]
+    command: python /workspace/xr_input/xr_input.py
+    stdin_open: true
+    tty: true

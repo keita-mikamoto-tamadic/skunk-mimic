@@ -1,0 +1,65 @@
+# xr_control — Quest (CloudXR) → dora テレオペ
+
+`~/ros_for_isaaclab/xr_ws` からの移植 (2026-11-08、ROS 非依存のまま dora 化)。
+Meta Quest 3/3S のコントローラで RSARM の TCP をクラッチテレオペする。
+**HMD は一度も被らない**: セットアップは `--setup-oob` が USB adb 経由で全自動、
+運用時はヘッドセットを首から下げ、コントローラだけ体の前で使う。
+
+```
+Quest ⇄ (Wi-Fi WebRTC) ⇄ cloudxr コンテナ (CloudXR ランタイム)
+                                 │ ~/.cloudxr (OpenXR runtime 共有)
+                         xr_input コンテナ (dora 動的ノード)
+                                 │ tcp_command
+                         rsarm_controller → isaac_sim / DCM(実機)
+```
+
+## 初回のみ (Quest 側)
+
+1. 開発者モード + USB デバッグを有効化、PC を `adb devices` で authorize
+2. PC と同じ Wi-Fi に接続
+3. **近接センサをテープ等で塞ぐ** (露出していると Quest が眠り、OOB セットアップが止まる)
+4. CloudXR EULA に同意 (一度だけ):
+   `docker compose run --rm cloudxr python -m isaacteleop.cloudxr --cloudxr-install-dir $HOME/.cloudxr --accept-eula`
+
+ホスト再起動後は `adb devices` を一度叩いて adb サーバを立てておく。
+
+## 起動手順
+
+```bash
+# 0) dataflow (ホスト)
+dora up && dora start dora_dataflow/dataflow_rsarm_xr_isaac.yaml   # 実機は dataflow_rsarm_xr.yaml
+
+# 1) CloudXR ランタイム + HMD レスセットアップ
+cd skunk-mimic/docker_ws/xr_control
+docker compose up cloudxr
+#    ログに [setup-oob] streaming confirmed ... sending poses が出れば OK
+#    (ヘッドセットのブラウザが自動で開き、証明書受理 → CONNECT まで押されている)
+
+# 2) XR 入力ノード (別ターミナル)
+docker compose up xr_input
+```
+
+## 操作 (右コントローラ)
+
+| 入力 | 動作 |
+|---|---|
+| **グリップ (squeeze) 長押し** | クラッチ/デッドマン: 握っている間だけ TCP がコントローラ変位に追従 |
+| グリップ + **B** | ファインモード (スケール 0.3 倍、切替で跳ばない) |
+| 解放 | その場で停止 (web GUI のキー操作が使える) |
+
+- 係合時のコントローラの向き (ヨー) がロボット +x に対応。既定はヘッドセットヨー基準
+  (`XR_USE_TORSO=1`) なので体ごと向きを変えてもロボットは動かない
+- 並進スケール `XR_POS_SCALE` (既定 1.5)。到達球・z 床・肘 veto は rsarm_controller 側で常時有効
+- コントローラは放置で眠る → ボタンを一度押せば起きる
+
+## トラブル
+
+| 症状 | 対処 |
+|---|---|
+| setup-oob が「headset asleep」で止まる | 近接センサが露出。テープで塞ぐ |
+| `adb devices` に出ない / unauthorized | USB 接続・authorize ダイアログ (HMD 内…はミラーリング `scrcpy` か一瞬だけ装着) |
+| cloudxr.env が無いと xr_input が落ちる | 先に cloudxr サービスを起動する |
+| 状態確認 | `curl -k https://<hostIP>:48322/api/oob/v1/state` |
+
+dora のコミットは skunk-mimic 本体と同一のソースビルド (Dockerfile の `DORA_COMMIT`)。
+本体側を上げたらここも再ビルドする (docs/dora-upgrade.md)。

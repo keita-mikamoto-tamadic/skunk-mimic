@@ -48,10 +48,12 @@ namespace {
 
 constexpr const char* kInputMotorStatus = "motor_status";
 constexpr const char* kInputDriveCommand = "drive_command";
+constexpr const char* kInputTcpCommand = "tcp_command";    // XR クラッチテレオペ (絶対位置)
 constexpr const char* kOutputMotorCommands = "motor_commands";
 constexpr const char* kOutputTcpState = "tcp_state";  // GUI 描画用 (約 100 Hz に間引き)
 
 constexpr double kDriveTimeout = 0.3;   // [s] drive_command 途絶で速度 0
+constexpr double kTcpCmdTimeout = 0.3;  // [s] tcp_command 途絶でクラッチ解放扱い
 constexpr double kMaxStep = 0.05;       // [rad] IK 1 反復のステップ上限
 constexpr double kDtMax = 0.02;         // [s] dt クランプ (イベント欠落時の飛び防止)
 
@@ -141,6 +143,10 @@ int main() {
   bool elbow_warned = false;
   Eigen::Vector3d drive = Eigen::Vector3d::Zero();   // 正規化 -1..1
   double drive_rx_time = -1.0;
+  // XR クラッチテレオペ: engaged の間は tcp_cmd がゴールを上書きする (drive より優先)
+  Eigen::Vector3d tcp_cmd = Eigen::Vector3d::Zero();
+  bool tcp_cmd_engaged = false;
+  double tcp_cmd_rx_time = -1.0;
   double last_status_time = -1.0;
   long status_count = 0;
 
@@ -179,6 +185,13 @@ int main() {
                std::clamp(dc.yaw, -1.0, 1.0),
                std::clamp(dc.height, -1.0, 1.0);
       drive_rx_time = NowSec();
+      continue;
+    }
+    if (id == kInputTcpCommand) {
+      const auto& tc = ZeroCopyReceiveStruct<TcpCommand>(arr);
+      tcp_cmd << tc.x, tc.y, tc.z;
+      tcp_cmd_engaged = tc.engaged != 0;
+      tcp_cmd_rx_time = NowSec();
       continue;
     }
     if (id != kInputMotorStatus) continue;
@@ -238,11 +251,24 @@ int main() {
       continue;
     }
 
-    // drive の staleness → 速度 0
-    const Eigen::Vector3d v =
-        (drive_rx_time > 0.0 && now - drive_rx_time < kDriveTimeout)
-            ? Eigen::Vector3d(drive * max_vel) : Eigen::Vector3d::Zero();
-    goal += v * dt;
+    // ゴール更新: XR クラッチ係合中は絶対位置指令が優先、それ以外は drive の速度積分。
+    // どちらの経路でも後段のクランプ (z 床・断面円・肘 veto) は同じに通る
+    const bool xr_active = tcp_cmd_engaged &&
+        tcp_cmd_rx_time > 0.0 && now - tcp_cmd_rx_time < kTcpCmdTimeout;
+    if (xr_active) {
+      // 絶対指令へも max_vel でレート制限 (係合直後の不連続・通信飛び対策)
+      Eigen::Vector3d step = tcp_cmd - goal;
+      const double norm = step.norm();
+      const double lim = max_vel * dt;
+      if (norm > lim) step *= lim / norm;
+      goal += step;
+    } else {
+      // drive の staleness → 速度 0
+      const Eigen::Vector3d v =
+          (drive_rx_time > 0.0 && now - drive_rx_time < kDriveTimeout)
+              ? Eigen::Vector3d(drive * max_vel) : Eigen::Vector3d::Zero();
+      goal += v * dt;
+    }
 
 
     // 作業空間クランプ: z は独立にクランプし、xy は「その z での球の断面円」に射影する。

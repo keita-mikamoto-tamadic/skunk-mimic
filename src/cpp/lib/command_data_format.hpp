@@ -19,3 +19,18 @@ static_assert(offsetof(DriveCommand, forward) == 8, "DriveCommand.forward offset
 static_assert(offsetof(DriveCommand, yaw) == 16, "DriveCommand.yaw offset mismatch vs command_data.json");
 static_assert(offsetof(DriveCommand, height) == 24, "DriveCommand.height offset mismatch vs command_data.json");
 
+// xr_input → rsarm_controller: TCP 絶対位置指令 (クラッチテレオペ)。engaged=0 の間は無視される
+struct TcpCommand {
+    double timestamp;  // 送信時刻 [s] (参考。staleness は受信側の単調時計)
+    double x;  // TCP 目標 x [m] (ロボット座標系)
+    double y;  // TCP 目標 y [m]
+    double z;  // TCP 目標 z [m]
+    uint8_t engaged;  // 1 = クラッチ係合中 (この指令でゴールを上書き)、0 = 解放
+};
+static_assert(sizeof(TcpCommand) == 40, "TcpCommand size mismatch vs command_data.json");
+static_assert(offsetof(TcpCommand, timestamp) == 0, "TcpCommand.timestamp offset mismatch vs command_data.json");
+static_assert(offsetof(TcpCommand, x) == 8, "TcpCommand.x offset mismatch vs command_data.json");
+static_assert(offsetof(TcpCommand, y) == 16, "TcpCommand.y offset mismatch vs command_data.json");
+static_assert(offsetof(TcpCommand, z) == 24, "TcpCommand.z offset mismatch vs command_data.json");
+static_assert(offsetof(TcpCommand, engaged) == 32, "TcpCommand.engaged offset mismatch vs command_data.json");
+

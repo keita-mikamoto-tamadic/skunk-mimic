@@ -1,0 +1,57 @@
+# RSARM 実機 × XR (Quest クラッチテレオペ、FOCTIVE/can0)
+#
+#   xr_input ──tcp_command──▶ rsarm_controller ──motor_commands──▶ device_control_manager ⇄ can0
+#
+# dataflow_rsarm_xr_isaac.yaml のデバイス側を本物の DCM にしたもの。制御側は同一バイナリで、
+# servo on → initial_position へ interpolation_time の遷移後にテレオペ有効。
+# 前提は dataflow_rsarm.yaml と同じ (キャリブ・imp ゲイン・CAN UP)。
+#
+# 起動:
+#   1) dora up && dora start dora_dataflow/dataflow_rsarm_xr.yaml
+#   2) cd docker_ws/xr_control && docker compose up cloudxr → docker compose up xr_input
+_unstable_debug:
+  enable_debug_inspection: true
+
+nodes:
+
+  - id: rsarm_controller
+    path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      motor_status: device_control_manager/motor_status
+      drive_command: rsarm_web_input/drive_command
+      tcp_command: xr_input/tcp_command
+    outputs:
+      - motor_commands
+      - tcp_state
+
+  - id: device_control_manager
+    path: ../src/cpp/node/device_control_manager/build/device_control_manager
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      tick: dora/timer/millis/3
+      motor_commands: rsarm_controller/motor_commands
+    outputs:
+      - motor_status
+      - imu_data
+      - latency
+      - settings_result
+      - param_dump
+
+  - id: xr_input
+    path: dynamic
+    inputs:
+      tcp_state: rsarm_controller/tcp_state
+    outputs:
+      - tcp_command
+
+  - id: rsarm_web_input
+    path: ../src/python/run_node.bash
+    args: rsarm_web_input/rsarm_web_input.py
+    inputs:
+      tick: dora/timer/millis/20
+      tcp_state: rsarm_controller/tcp_state
+    outputs:
+      - drive_command

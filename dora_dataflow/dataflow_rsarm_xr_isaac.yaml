@@ -1,0 +1,56 @@
+# RSARM × Isaac Sim × XR (Quest クラッチテレオペ)
+#
+#   xr_input (Quest 右グリップ=クラッチ) ──tcp_command──▶ rsarm_controller ──motor_commands──▶ isaac_sim
+#   rsarm_controller ──tcp_state──▶ xr_input / rsarm_web_input (XY プロット)
+#
+# dataflow_rsarm_isaac.yaml + XR 入力。クラッチ解放中は web GUI のキー操作も効く
+# (tcp_command は engaged の間だけ優先)。クランプ類 (到達球・z床・肘 veto)・初期位置遷移は共通。
+#
+# 起動:
+#   1) ホスト:  dora up && dora start dora_dataflow/dataflow_rsarm_xr_isaac.yaml
+#   2) コンテナ (isaaclab): isaaclab -p .../view_rsarm.py --bridge dora --viz newton_gl \
+#          --engine newton_mjwarp --dora_axes shoulder_pitch,shoulder_roll,shoulder_yaw,elbow_pitch
+#   3) XR:   cd docker_ws/xr_control && docker compose up cloudxr   (HMD レス: adb 自動セットアップ)
+#            streaming confirmed を確認 → docker compose up xr_input
+#   詳細・初回セットアップは docker_ws/xr_control/README.md
+_unstable_debug:
+  enable_debug_inspection: true
+
+nodes:
+
+  - id: rsarm_controller
+    path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      motor_status: isaac_sim/motor_status
+      drive_command: rsarm_web_input/drive_command
+      tcp_command: xr_input/tcp_command
+    outputs:
+      - motor_commands
+      - tcp_state
+
+  - id: isaac_sim
+    path: dynamic
+    inputs:
+      motor_commands: rsarm_controller/motor_commands
+    outputs:
+      - motor_status
+
+  # XR 入力 (docker_ws/xr_control の xr_input サービスとして起動する dynamic ノード)
+  - id: xr_input
+    path: dynamic
+    inputs:
+      tcp_state: rsarm_controller/tcp_state
+    outputs:
+      - tcp_command
+
+  # ブラウザ GUI (XY プロット + 非 XR 時のキー操作)。http://<host>:8795/
+  - id: rsarm_web_input
+    path: ../src/python/run_node.bash
+    args: rsarm_web_input/rsarm_web_input.py
+    inputs:
+      tick: dora/timer/millis/20
+      tcp_state: rsarm_controller/tcp_state
+    outputs:
+      - drive_command
