@@ -30,6 +30,17 @@ RobotConfig Parse(const std::string& json_str) {
   config.controller = j.value("controller", "angle_pid");
   config.model_mjcf = j.value("model_mjcf", "");
   config.model_urdf = j.value("model_urdf", "");
+  if (j.contains("keepout_boxes")) {
+    for (const auto& b : j.at("keepout_boxes")) {
+      RobotConfig::KeepoutBox box;
+      box.name = b.value("name", "");
+      for (int i = 0; i < 3; ++i) {
+        box.center[i] = b.at("center").at(i).get<double>();
+        box.size[i] = b.at("size").at(i).get<double>();
+      }
+      config.keepout_boxes.push_back(box);
+    }
+  }
   config.comm_ch = j.value("comm_ch", std::vector<std::string>{"can0"});
   {
     auto rpy = j.value("imu_mount_rpy_deg", std::vector<double>{0.0, 0.0, 0.0});

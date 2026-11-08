@@ -31,6 +31,14 @@ struct RobotConfig {
                             //   例: ["can0", "can1"]。各軸は AxisConfig::comm_ch で
                             //   このリストのインデックスを指す (PEAK PCAN-M.2 等の
                             //   複数バス構成用。対応表は /proc/pcan で確認)
+  // 作業空間のキープアウト直方体 (ロボット座標系 AABB)。rsarm_controller 等が
+  // 手先目標をこの外側へ射影する (リンク干渉までは守らない)。default: 空
+  struct KeepoutBox {
+    std::array<double, 3> center{};  // 中心 [m]
+    std::array<double, 3> size{};    // 辺長 [m]
+    std::string name;                // ログ用
+  };
+  std::vector<KeepoutBox> keepout_boxes;
   std::string model_urdf;   // URDF モデルのパス (default: "")。frame_ik 用。model_mjcf と同じ解決規則
   std::string model_mjcf;   // MuJoCo モデル (MJCF) のパス (default: "")。リポジトリルート
                             //   相対で書く (例: "robot_file/mimic_v2_5/mimic_v2_5.xml")。stabilizer の posture IK

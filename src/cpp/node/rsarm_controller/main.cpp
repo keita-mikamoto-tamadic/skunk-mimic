@@ -103,6 +103,8 @@ int main() {
   // 初期姿勢 (肘 -90°) は tcp z = -0.200 と天板 +90 mm で高すぎるため。
   // nan を渡すと無効 (実測高さのまま)
   const double z_start = EnvDouble("RSARM_Z_START", -0.265);
+  // キープアウト AABB のマージン (TCP 先端球 半径 ~15 mm + 余裕)
+  const double keepout_margin = EnvDouble("RSARM_KEEPOUT_MARGIN", 0.02);
 
   // 作業空間の球: 肩 3 軸 (pitch@A100, roll@A200, yaw@A300) は 1 点 P で交わる球面肩
   // (P = (A100.x, A300.y, A100.z))。|tcp−P| は肘角だけの関数なので、肘を elbow_min 以上
@@ -227,6 +229,23 @@ int main() {
       dxy *= r_xy / dist;
       goal.x() = P.x() + dxy.x();
       goal.y() = P.y() + dxy.y();
+    }
+
+    // キープアウト直方体 (config の keepout_boxes、margin 分膨張): goal が中に入ったら
+    // 最小貫入軸に沿って外へ押し出す。ゴール移動は sub-mm/周期なのでトンネリングしない
+    for (const auto& box : config.keepout_boxes) {
+      double pen = 1e9;
+      int axis = -1;
+      double dir = 1.0;
+      bool inside = true;
+      for (int a = 0; a < 3; ++a) {
+        const double half = box.size[a] / 2.0 + keepout_margin;
+        const double rel = goal[a] - box.center[a];
+        const double p_out = half - std::abs(rel);   // >0 なら内側
+        if (p_out <= 0.0) { inside = false; break; }
+        if (p_out < pen) { pen = p_out; axis = a; dir = (rel >= 0.0) ? 1.0 : -1.0; }
+      }
+      if (inside && axis >= 0) goal[axis] += dir * pen;
     }
 
     ik.Step(goal, q_cmd, kMaxStep);
