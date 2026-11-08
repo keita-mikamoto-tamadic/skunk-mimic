@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>RSARM demo recorder</title>
+<style>
+  body { background:#15181c; color:#d8dee4; font-family:system-ui,sans-serif; margin:16px; }
+  h1 { font-size:1.1rem; margin:0 0 10px; }
+  #bar { display:flex; gap:10px; margin-bottom:10px; align-items:center; }
+  button { font-size:1.0rem; padding:10px 18px; border:0; border-radius:6px; cursor:pointer; }
+  #start { background:#2e7d32; color:#fff; }
+  #start.rec { background:#c62828; }
+  #home  { background:#455a64; color:#fff; }
+  #goal  { background:#1565c0; color:#fff; }
+  #abort { background:#8d6e63; color:#fff; }
+  #status { margin-left:8px; color:#9aa4ae; font-size:0.9rem; white-space:pre; }
+  canvas { background:#0d0f12; border:1px solid #2a2f36; border-radius:6px; }
+  #legend { color:#9aa4ae; font-size:0.8rem; margin-top:6px; }
+</style>
+</head>
+<body>
+<h1>RSARM テレオペ記録 (IL demo)</h1>
+<div id="bar">
+  <button id="start">● スタート</button>
+  <button id="goal">■ ゴール (保存)</button>
+  <button id="abort">✕ 中断 (破棄)</button>
+  <button id="home">⟲ 初期姿勢</button>
+  <span id="status">--</span>
+</div>
+<canvas id="plot" width="560" height="560"></canvas>
+<div id="legend">緑点 = TCP (軌跡付き) / 青 = 箱 / 白円 = 到達半径 / 灰枠 = テーブル天板。座標はロボット系 [m]、上 = +x</div>
+<script>
+const cv = document.getElementById("plot"), cx = cv.getContext("2d");
+let ws = null, trail = [];
+
+// ロボット座標 (x,y) → キャンバス。上 = +x、左 = +y。表示範囲 ±0.45 m
+const SCALE = cv.width / 0.9;
+function toPx(x, y) { return [cv.width / 2 - y * SCALE, cv.height / 2 - x * SCALE]; }
+
+function draw(st) {
+  cx.clearRect(0, 0, cv.width, cv.height);
+  if (!st) return;
+  // テーブル天板
+  const t = st.table; // [cx, cy, sx, sy]
+  if (t) {
+    const [px, py] = toPx(t[0] + t[2] / 2, t[1] + t[3] / 2);
+    cx.strokeStyle = "#39414b"; cx.lineWidth = 1.5;
+    cx.strokeRect(px, py, t[3] * SCALE, t[2] * SCALE);
+  }
+  // 到達半径 (肩中心 P の xy まわり)
+  const [wx, wy] = toPx(st.P[0], st.P[1]);
+  cx.strokeStyle = "#aab4be"; cx.setLineDash([6, 5]);
+  cx.beginPath(); cx.arc(wx, wy, st.r_xy * SCALE, 0, 6.283); cx.stroke();
+  cx.setLineDash([]);
+  // 軸
+  cx.strokeStyle = "#242a31";
+  cx.beginPath(); cx.moveTo(cv.width/2, 0); cx.lineTo(cv.width/2, cv.height);
+  cx.moveTo(0, cv.height/2); cx.lineTo(cv.width, cv.height/2); cx.stroke();
+  // 箱
+  if (st.box) {
+    const [bx, by] = toPx(st.box[0], st.box[1]);
+    cx.fillStyle = "#3f7fd4";
+    cx.fillRect(bx - 0.025 * SCALE, by - 0.025 * SCALE, 0.05 * SCALE, 0.05 * SCALE);
+  }
+  // TCP 軌跡 + 現在点
+  cx.strokeStyle = st.recording ? "#ef5350" : "#4caf50";
+  cx.beginPath();
+  trail.forEach(([x, y], i) => { const [px, py] = toPx(x, y); i ? cx.lineTo(px, py) : cx.moveTo(px, py); });
+  cx.stroke();
+  const [tx, ty] = toPx(st.tcp[0], st.tcp[1]);
+  cx.fillStyle = st.recording ? "#ef5350" : "#4caf50";
+  cx.beginPath(); cx.arc(tx, ty, 6, 0, 6.283); cx.fill();
+}
+
+async function poll() {
+  try {
+    const st = await (await fetch("/state")).json();
+    trail.push([st.tcp[0], st.tcp[1]]);
+    if (trail.length > 400) trail.shift();
+    document.getElementById("start").className = st.recording ? "rec" : "";
+    document.getElementById("start").textContent = st.recording ? "● 記録中…" : "● スタート";
+    document.getElementById("status").textContent =
+      `tcp (${st.tcp[0].toFixed(3)}, ${st.tcp[1].toFixed(3)}, ${st.tcp[2].toFixed(3)}) m\n` +
+      `記録 ${st.n_samples} サンプル / 保存済み ${st.episodes} エピソード`;
+    draw(st);
+  } catch (e) { document.getElementById("status").textContent = "接続なし"; }
+}
+setInterval(poll, 100);
+
+function post(path) { fetch(path, { method: "POST" }); trail = []; }
+document.getElementById("start").onclick = () => post("/start");
+document.getElementById("goal").onclick = () => post("/goal");
+document.getElementById("abort").onclick = () => post("/abort");
+document.getElementById("home").onclick = () => post("/home");
+</script>
+</body>
+</html>

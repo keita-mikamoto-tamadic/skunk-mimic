@@ -33,6 +33,9 @@ _work/
 # Reference / external repos (not part of this project)
 ref/
 
+# IL デモ収録 (teleop_rsarm.py の Web 記録 GUI が書く npz)
+docker_ws/docker_isaaclab/src/*/data/
+
 # SysID 記録・フィット結果 (sysid/<robot>/data/。scripts は追跡する)
 sysid/*/data/
 sysid/data/
