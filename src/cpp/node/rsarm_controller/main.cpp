@@ -105,6 +105,9 @@ int main() {
   const double z_start = EnvDouble("RSARM_Z_START", -0.265);
   // キープアウト AABB のマージン (TCP 先端球 半径 ~15 mm + 余裕)
   const double keepout_margin = EnvDouble("RSARM_KEEPOUT_MARGIN", 0.02);
+  // 肘構造物の半径 [m]。肘 (A400 原点) は FK で出る既知の点なので、
+  // この半径で膨らませてキープアウト判定に加える (リンク胴体の近似保護)
+  const double elbow_radius = EnvDouble("RSARM_ELBOW_RADIUS", 0.04);
 
   // 作業空間の球: 肩 3 軸 (pitch@A100, roll@A200, yaw@A300) は 1 点 P で交わる球面肩
   // (P = (A100.x, A300.y, A100.z))。|tcp−P| は肘角だけの関数なので、肘を elbow_min 以上
@@ -134,6 +137,8 @@ int main() {
   bool faulted = false;          // fault を見たら OFF を保持
   Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(n);
   Eigen::Vector3d goal = Eigen::Vector3d::Zero();
+  Eigen::Vector3d goal_prev = Eigen::Vector3d::Zero();
+  bool elbow_warned = false;
   Eigen::Vector3d drive = Eigen::Vector3d::Zero();   // 正規化 -1..1
   double drive_rx_time = -1.0;
   double last_status_time = -1.0;
@@ -197,6 +202,7 @@ int main() {
       // warm start: 実測角から開始し、目標 = 現在 TCP (係合時に跳ばない)
       for (int i = 0; i < n; ++i) q_cmd[i] = acts[i].position;
       goal = ik.FramePos(q_cmd);
+      goal_prev = goal;
       engaged = true;
       descending = std::isfinite(z_start) && goal.z() > z_start;
       std::cout << "rsarm_controller: engaged, tcp = (" << goal.x() << ", " << goal.y()
@@ -233,22 +239,51 @@ int main() {
 
     // キープアウト直方体 (config の keepout_boxes、margin 分膨張): goal が中に入ったら
     // 最小貫入軸に沿って外へ押し出す。ゴール移動は sub-mm/周期なのでトンネリングしない
-    for (const auto& box : config.keepout_boxes) {
-      double pen = 1e9;
-      int axis = -1;
-      double dir = 1.0;
-      bool inside = true;
-      for (int a = 0; a < 3; ++a) {
-        const double half = box.size[a] / 2.0 + keepout_margin;
-        const double rel = goal[a] - box.center[a];
-        const double p_out = half - std::abs(rel);   // >0 なら内側
-        if (p_out <= 0.0) { inside = false; break; }
-        if (p_out < pen) { pen = p_out; axis = a; dir = (rel >= 0.0) ? 1.0 : -1.0; }
+    auto inside_box = [&](const Eigen::Vector3d& pt, double inflate,
+                          int* axis_out, double* pen_out, double* dir_out) {
+      for (const auto& box : config.keepout_boxes) {
+        double pen = 1e9;
+        int axis = -1;
+        double dir = 1.0;
+        bool inside = true;
+        for (int a = 0; a < 3; ++a) {
+          const double half = box.size[a] / 2.0 + inflate;
+          const double rel = pt[a] - box.center[a];
+          const double p_out = half - std::abs(rel);   // >0 なら内側
+          if (p_out <= 0.0) { inside = false; break; }
+          if (p_out < pen) { pen = p_out; axis = a; dir = (rel >= 0.0) ? 1.0 : -1.0; }
+        }
+        if (inside) {
+          if (axis_out) { *axis_out = axis; *pen_out = pen; *dir_out = dir; }
+          return true;
+        }
       }
-      if (inside && axis >= 0) goal[axis] += dir * pen;
+      return false;
+    };
+    {
+      int axis; double pen, dir;
+      if (inside_box(goal, keepout_margin, &axis, &pen, &dir)) goal[axis] += dir * pen;
     }
 
-    ik.Step(goal, q_cmd, kMaxStep);
+    // 肘 veto: IK ステップを仮実行し、肘 (A400 原点) が肘半径ぶん膨らませた
+    // キープアウトに入るならステップごと棄却してゴールも巻き戻す (凍結)。
+    // 肘は肩中心から距離 L1 の球面上を動く既知の点なので FK 1 回で判定できる
+    const Eigen::Vector3d goal_before = goal;
+    Eigen::VectorXd q_try = q_cmd;
+    ik.Step(goal, q_try, kMaxStep);
+    Eigen::Vector3d elbow;
+    if (ik.FramePosByName("A400", q_try, &elbow) &&
+        inside_box(elbow, keepout_margin + elbow_radius, nullptr, nullptr, nullptr)) {
+      goal = goal_prev;   // ゴールを前周期へ戻す (押し続けても進まない)
+      if (!elbow_warned) {
+        elbow_warned = true;
+        std::cout << "rsarm_controller: 肘がキープアウトに接近 — その方向の移動を凍結" << std::endl;
+      }
+    } else {
+      q_cmd = q_try;
+      goal_prev = goal_before;
+      elbow_warned = false;
+    }
 
     for (int i = 0; i < n; ++i) {
       cmds[i] = AxisRef{};
