@@ -23,6 +23,7 @@ ros_for_isaaclab の xr_ros_bridge + clutch_teleop_node の dora 移植 (位置�
   XR_FINE_SCALE   ファインモードのスケール (既定 0.3)
   XR_USE_TORSO    1 = ヘッドセットヨー基準 (既定 1)
   XR_CLUTCH_TH    クラッチしきい値 (既定 0.5)
+  XR_LOCK_Z       1 = z は係合時の高さに固定、XY 変位のみ反映 (既定 1。RSARM は定高運用)
 """
 
 import json
@@ -105,6 +106,7 @@ def main():
     fine_scale = float(os.environ.get("XR_FINE_SCALE", "0.3"))
     use_torso = os.environ.get("XR_USE_TORSO", "1") != "0"
     clutch_th = float(os.environ.get("XR_CLUTCH_TH", "0.5"))
+    lock_z = os.environ.get("XR_LOCK_Z", "1") != "0"
 
     load_cloudxr_env(os.environ.get("CLOUDXR_DIR", os.path.expanduser("~/.cloudxr")))
 
@@ -203,6 +205,8 @@ def main():
                         # スケール切替は現在目標から継続 (跳ばない)
                         p_ee0, p_c0, scale_active = p_target.copy(), p_c.copy(), scale
                     p_target = p_ee0 + scale_active * R_xr_to_base.apply(p_c - p_c0)
+                    if lock_z:
+                        p_target[2] = p_ee0[2]  # 係合時の高さを維持 (高さは web GUI 側で操作)
                     send(1, p_target)
 
             time.sleep(max(0.0, period - (time.monotonic() - t0)))
