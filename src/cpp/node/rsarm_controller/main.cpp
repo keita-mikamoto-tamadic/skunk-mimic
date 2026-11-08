@@ -99,6 +99,10 @@ int main() {
   const double max_vel = EnvDouble("RSARM_MAX_VEL", 0.25);
   const double elbow_min = EnvDouble("RSARM_ELBOW_MIN", -0.35);
   const double z_min = EnvDouble("RSARM_Z_MIN", -0.265);
+  // engage 後に自動降下する作業高さ。既定 = z_min (テーブル + 25 mm)。
+  // 初期姿勢 (肘 -90°) は tcp z = -0.200 と天板 +90 mm で高すぎるため。
+  // nan を渡すと無効 (実測高さのまま)
+  const double z_start = EnvDouble("RSARM_Z_START", -0.265);
 
   // 作業空間の球: 肩 3 軸 (pitch@A100, roll@A200, yaw@A300) は 1 点 P で交わる球面肩
   // (P = (A100.x, A300.y, A100.z))。|tcp−P| は肘角だけの関数なので、肘を elbow_min 以上
@@ -124,6 +128,7 @@ int main() {
 
   // 状態
   bool engaged = false;          // 最初の motor_status で実測から初期化したか
+  bool descending = false;       // engage 後、作業高さ (z_start) へ自動降下中
   bool faulted = false;          // fault を見たら OFF を保持
   Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(n);
   Eigen::Vector3d goal = Eigen::Vector3d::Zero();
@@ -191,6 +196,7 @@ int main() {
       for (int i = 0; i < n; ++i) q_cmd[i] = acts[i].position;
       goal = ik.FramePos(q_cmd);
       engaged = true;
+      descending = std::isfinite(z_start) && goal.z() > z_start;
       std::cout << "rsarm_controller: engaged, tcp = (" << goal.x() << ", " << goal.y()
                 << ", " << goal.z() << ")" << std::endl;
     }
@@ -200,6 +206,15 @@ int main() {
         (drive_rx_time > 0.0 && now - drive_rx_time < kDriveTimeout)
             ? Eigen::Vector3d(drive * max_vel) : Eigen::Vector3d::Zero();
     goal += v * dt;
+
+    // 作業高さへの自動降下 (max_vel/2 のレート)。高さキーを触ったら即キャンセル
+    if (descending) {
+      if (v.z() != 0.0 || goal.z() <= z_start) {
+        descending = false;
+      } else {
+        goal.z() = std::max(z_start, goal.z() - 0.5 * max_vel * dt);
+      }
+    }
 
     // 作業空間クランプ: z は独立にクランプし、xy は「その z での球の断面円」に射影する。
     // 球への 3D 射影だと境界で押し続けたとき接線方向 (上向き) に滑って z が勝手に
