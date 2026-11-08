@@ -21,7 +21,9 @@ initial_position へ戻る (記録中なら破棄)。箱の位置はブリッジ
 
 環境変数:
   RSARM_WEB_PORT   既定 8795 (使用中なら +1 ずつ最大 10 個試す)
-  RSARM_DEMO_DIR   npz 保存先 (既定 docker_ws/docker_isaaclab/src/rsarm_sim/data/demos)
+  RSARM_DEMO_DIR   npz 保存先の親 (既定 docker_ws/docker_isaaclab/src/rsarm_sim/data/demos)。
+                   dataflow 実行 1 回ごとに直下へ run_YYYYmmdd_HHMMSS/ を作り (初回保存時)、
+                   その回のエピソードは demo_001.npz, demo_002.npz, ... とベタ置き
   ROBOT_CONFIG     joint_names の取得元 (既定 robot_config/rsarm_v0.json)
 """
 
@@ -106,15 +108,16 @@ def main():
     port = start_server()
     node = Node("rsarm_web_input")
 
-    demo_dir = Path(os.environ.get(
+    demo_root = Path(os.environ.get(
         "RSARM_DEMO_DIR", REPO / "docker_ws/docker_isaaclab/src/rsarm_sim/data/demos"))
+    run_dir = demo_root / f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     cfg_path = REPO / os.environ.get("ROBOT_CONFIG", "robot_config/rsarm_v0.json")
     joint_names = [a["name"] for a in json.loads(cfg_path.read_text())["axes"]]
     n_axes = len(joint_names)
 
     print(f"[rsarm_web_input] GUI: http://localhost:{port}/ "
           "(矢印 = ±x/±y, W/S = ±z。ページにフォーカス)")
-    print(f"[rsarm_web_input] 記録保存先: {demo_dir}")
+    print(f"[rsarm_web_input] 記録保存先: {run_dir} (初回保存時に作成)")
 
     # 記録状態 (dora スレッドのみが触る)
     recording = False
@@ -132,8 +135,8 @@ def main():
         n = len(rec.get("t", []))
         if n == 0:
             return
-        demo_dir.mkdir(parents=True, exist_ok=True)
-        path = demo_dir / f"demo_{datetime.now().strftime('%Y%m%d_%H%M%S')}.npz"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        path = run_dir / f"demo_{episodes + 1:03d}.npz"
         np.savez(path, t=np.array(rec["t"]),
                  joint_pos=np.array(rec["qpos"]), joint_vel=np.array(rec["qvel"]),
                  tcp=np.array(rec["tcp"]), goal=np.array(rec["goal"]),

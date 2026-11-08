@@ -12,12 +12,22 @@ the same struct the real robot's realsense_box node estimates, so the dora side 
 
 import math
 import os
+import random
 
 from sim_base import SimApp
 
-from rsarm_sim.robots import BLUE_BOX_CFG, RSARM_CFG, TABLE_CFG
+from rsarm_sim.robots import BLUE_BOX_CFG, BLUE_BOX_SIZE, RSARM_CFG, TABLE_CFG, TABLE_TOP_Z
 
 BOX_POSE_DECIMATION = 10  # physics 0.002 s × 10 = 50 Hz
+
+# home_command での箱リセットのサンプリング領域 (ロボット基底 xy)。テーブル天板
+# x∈[0,0.35] y∈[-0.25,0.15] と作業高さの到達円 (P=(0,-0.045), 半径 ~0.29) の内側
+BOX_RESET_X = (0.10, 0.27)
+BOX_RESET_Y = (-0.18, 0.09)
+BOX_RESET_R = 0.26          # 肩中心 P からの最大距離 [m] (到達円に 3 cm マージン)
+BOX_RESET_TCP_CLEAR = 0.08  # ホーム位置の TCP からの最小距離 [m] (重なりスポーン防止)
+HOME_TCP_XY = (0.199, -0.045)
+SHOULDER_XY = (0.0, -0.045)
 
 
 class RsarmSimApp(SimApp):
@@ -34,8 +44,30 @@ class RsarmSimApp(SimApp):
             fmt_dir = os.environ.get("SKUNK_DATA_FORMAT", "/workspace/skunk_data_format")
             self._box_fmt = load_structs(f"{fmt_dir}/sensor_data.json")["BoxPose"]
             self._box_step = 0
+            self.bridge.input_handlers["home_command"] = self._on_home
             print("[INFO] box_pose: publishing blue_box ground truth at "
-                  f"{1.0 / (self.args.dt * BOX_POSE_DECIMATION):.0f} Hz")
+                  f"{1.0 / (self.args.dt * BOX_POSE_DECIMATION):.0f} Hz; "
+                  "home_command resets the box to a random pose")
+
+    def _on_home(self, _data: bytes) -> None:
+        """GUI の⌂初期姿勢: アームの再ホーミングに合わせて箱をランダム位置/向きへ。"""
+        import torch
+        for _ in range(100):
+            x = random.uniform(*BOX_RESET_X)
+            y = random.uniform(*BOX_RESET_Y)
+            if (math.hypot(x - SHOULDER_XY[0], y - SHOULDER_XY[1]) <= BOX_RESET_R
+                    and math.hypot(x - HOME_TCP_XY[0], y - HOME_TCP_XY[1]) >= BOX_RESET_TCP_CLEAR):
+                break
+        yaw = random.uniform(0.0, math.pi / 2)
+        root = self.robot.data.root_pos_w.torch[0]
+        box = self.scene["blue_box"]
+        pose = torch.tensor([[float(root[0]) + x, float(root[1]) + y,
+                              TABLE_TOP_Z + BLUE_BOX_SIZE / 2,
+                              math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]],
+                            device=box.device)
+        box.write_root_pose_to_sim(pose)
+        box.write_root_velocity_to_sim(torch.zeros(1, 6, device=box.device))
+        print(f"[INFO] box reset -> ({x:+.3f}, {y:+.3f}), yaw {math.degrees(yaw):.0f} deg")
 
     def post_step(self):
         if self._box_fmt is None:

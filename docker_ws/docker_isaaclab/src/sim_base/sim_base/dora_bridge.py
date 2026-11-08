@@ -64,6 +64,9 @@ class DoraBridge(Bridge):
         self._pos: list[float] = []  # latest measured position (Isaac order), for the hold of OFF / STOP
         self._warned: set[int] = set()
         self._stopped = False  # the dataflow stopped: nothing to send to any more
+        # extra inputs (beyond motor_commands) the app wants: {input id: callback(bytes)}.
+        # The input must be declared in the dataflow yaml; callbacks run inside publish()
+        self.input_handlers: dict = {}
         self.node = Node(args.dora_node_id)
         print(f"[INFO] dora bridge: node {args.dora_node_id}, in motor_commands, out motor_status, axes {axes}")
 
@@ -71,6 +74,8 @@ class DoraBridge(Bridge):
         while (event := self.node.try_recv()) is not None:
             if event["type"] == "INPUT" and event["id"] == "motor_commands":
                 self._on_commands(bytes(event["value"].to_numpy(zero_copy_only=False)))
+            elif event["type"] == "INPUT" and event["id"] in self.input_handlers:
+                self.input_handlers[event["id"]](bytes(event["value"].to_numpy(zero_copy_only=False)))
             elif event["type"] == "STOP":
                 self._stop("the dataflow stopped")
 

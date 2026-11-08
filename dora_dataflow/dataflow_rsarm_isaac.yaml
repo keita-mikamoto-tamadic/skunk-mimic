@@ -39,6 +39,7 @@ nodes:
     path: dynamic
     inputs:
       motor_commands: rsarm_controller/motor_commands
+      home_command: rsarm_web_input/home_command   # 箱をランダム位置へリセット (シムのみ)
     outputs:
       - motor_status
       - box_pose
