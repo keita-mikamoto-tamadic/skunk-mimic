@@ -17,7 +17,9 @@ Quest ⇄ (Wi-Fi WebRTC) ⇄ cloudxr コンテナ (CloudXR ランタイム)
 
 1. 開発者モード + USB デバッグを有効化、PC を `adb devices` で authorize
 2. PC と同じ Wi-Fi に接続
-3. **近接センサをテープ等で塞ぐ** (露出していると Quest が眠り、OOB セットアップが止まる)
+3. **近接センサを無効化** — 装着していないと Quest が眠り、OOB セットアップが止まるため:
+   `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` (再起動で元に戻る。
+   戻すには `... .automation_disable`。adb が面倒ならテープで塞いでも可)
 4. CloudXR EULA に同意 (一度だけ):
    `docker compose run --rm cloudxr python -m isaacteleop.cloudxr --cloudxr-install-dir $HOME/.cloudxr --accept-eula`
 
@@ -56,7 +58,7 @@ docker compose up xr_input
 
 | 症状 | 対処 |
 |---|---|
-| setup-oob が「headset asleep」で止まる | 近接センサが露出。テープで塞ぐ |
+| setup-oob が「headset asleep」で止まる | 近接センサが有効のまま (再起動でリセットされる)。`prox_close` を再送 |
 | `adb devices` に出ない / unauthorized | USB 接続・authorize ダイアログ (HMD 内…はミラーリング `scrcpy` か一瞬だけ装着) |
 | cloudxr.env が無いと xr_input が落ちる | 先に cloudxr サービスを起動する |
 | 状態確認 | `curl -k https://<hostIP>:48322/api/oob/v1/state` |
