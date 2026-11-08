@@ -237,8 +237,8 @@ int main() {
       goal.y() = P.y() + dxy.y();
     }
 
-    // キープアウト直方体 (config の keepout_boxes、margin 分膨張): goal が中に入ったら
-    // 最小貫入軸に沿って外へ押し出す。ゴール移動は sub-mm/周期なのでトンネリングしない
+    // キープアウト直方体 (config の keepout_boxes) は肘の保護専用 — TCP 自体は
+    // 作業対象に近づく必要があるため制限しない (到達球 + z 床のみ)
     auto inside_box = [&](const Eigen::Vector3d& pt, double inflate,
                           int* axis_out, double* pen_out, double* dir_out) {
       for (const auto& box : config.keepout_boxes) {
@@ -260,11 +260,6 @@ int main() {
       }
       return false;
     };
-    {
-      int axis; double pen, dir;
-      if (inside_box(goal, keepout_margin, &axis, &pen, &dir)) goal[axis] += dir * pen;
-    }
-
     // 肘 veto: IK ステップを仮実行し、肘 (A400 原点) が肘半径ぶん膨らませた
     // キープアウトに入るならステップごと棄却してゴールも巻き戻す (凍結)。
     // 肘は肩中心から距離 L1 の球面上を動く既知の点なので FK 1 回で判定できる

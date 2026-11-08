@@ -31,8 +31,8 @@ struct RobotConfig {
                             //   例: ["can0", "can1"]。各軸は AxisConfig::comm_ch で
                             //   このリストのインデックスを指す (PEAK PCAN-M.2 等の
                             //   複数バス構成用。対応表は /proc/pcan で確認)
-  // 作業空間のキープアウト直方体 (ロボット座標系 AABB)。rsarm_controller 等が
-  // 手先目標をこの外側へ射影する (リンク干渉までは守らない)。default: 空
+  // キープアウト直方体 (ロボット座標系 AABB)。rsarm_controller が肘 (A400) を
+  // これに入れない (肘半径ぶん膨張して veto)。TCP は制限しない。default: 空
   struct KeepoutBox {
     std::array<double, 3> center{};  // 中心 [m]
     std::array<double, 3> size{};    // 辺長 [m]
