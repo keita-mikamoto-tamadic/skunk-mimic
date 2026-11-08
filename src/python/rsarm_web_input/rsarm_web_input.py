@@ -3,6 +3,7 @@
     ブラウザ (キー入力/XY プロット/記録ボタン) ⇄ 本ノード ──drive_command──▶ rsarm_controller
     rsarm_controller ──tcp_state──▶ 本ノード (TCP 実測/目標/作業球 — 幾何の正本はコントローラ)
     DCM / isaac_sim ──motor_status──▶ 本ノード (記録用の関節状態)
+    isaac_sim / realsense_box ──box_pose──▶ 本ノード (箱位置: シム真値 or RealSense 推定)
     本ノード ──home_command──▶ rsarm_controller (初期姿勢ボタン → 再ホーミング)
 
 dataflow に run_node.bash 経由で spawn される (dataflow_rsarm*.yaml)。キー割当はブラウザ側
@@ -12,7 +13,8 @@ dataflow に run_node.bash 経由で spawn される (dataflow_rsarm*.yaml)。�
 (rsarm_controller 側にも同じ 300 ms ガードがあるので二重に安全)。
 
 記録 (teleop_rsarm.py の記録 GUI の dora 版): ●スタート → ■ゴール(保存) / ✕破棄。
-motor_status イベントごとに 1 サンプル: t, joint_pos, joint_vel + 最新の tcp/goal/drive。
+motor_status イベントごとに 1 サンプル: t, joint_pos, joint_vel + 最新の tcp/goal/drive/box。
+box は BoxPose [x,y,z,yaw] (box_valid=0 の間は直前値のまま。未受信なら nan)。
 ⌂初期姿勢は home_command を送り、rsarm_controller が servo on 時と同じ補間で
 initial_position へ戻る (記録中なら破棄)。箱の位置はブリッジが出していないので未記録
 (Isaac 側 teleop_rsarm.py の npz と違い box なし。action の代わりに goal を保存)。
@@ -39,7 +41,7 @@ from dora import Node
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.axis_data_format import AXIS_ACT_SIZE, unpack_axis_act  # 自動生成
 from lib.command_data_format import DriveCommand, pack_drive_command  # 自動生成
-from lib.sensor_data_format import unpack_tcp_state  # 自動生成
+from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
 
 DRIVE_TIMEOUT = 0.3  # [s] ブラウザ途絶で drive = 0
 
@@ -121,6 +123,8 @@ def main():
     t0 = 0.0
     tcp = goal = None            # 最新の tcp_state
     extra = {}                   # /state に足す描画情報 (P, r_max)
+    box = [float("nan")] * 4     # 最新の box_pose [x,y,z,yaw]
+    box_valid = 0
 
     def rec_save():
         nonlocal recording, episodes
@@ -133,7 +137,9 @@ def main():
         np.savez(path, t=np.array(rec["t"]),
                  joint_pos=np.array(rec["qpos"]), joint_vel=np.array(rec["qvel"]),
                  tcp=np.array(rec["tcp"]), goal=np.array(rec["goal"]),
-                 drive=np.array(rec["drive"]), joint_names=np.array(joint_names))
+                 drive=np.array(rec["drive"]), box=np.array(rec["box"]),
+                 box_valid=np.array(rec["box_valid"], dtype=np.uint8),
+                 joint_names=np.array(joint_names))
         episodes += 1
         print(f"[rsarm_web_input] ■ 保存: {path.name} ({n} サンプル)")
 
@@ -149,6 +155,12 @@ def main():
             tcp = [ts.x, ts.y, ts.z]
             goal = [ts.goal_x, ts.goal_y, ts.goal_z]
             extra = {"P": [ts.center_x, ts.center_y, ts.center_z], "r_max": ts.r_max}
+
+        elif event["id"] == "box_pose":
+            bp = unpack_box_pose(bytes(event["value"].to_pylist()))
+            box_valid = bp.valid
+            if bp.valid:
+                box = [bp.x, bp.y, bp.z, bp.yaw]
 
         elif event["id"] == "motor_status":
             if not recording or tcp is None:
@@ -167,6 +179,8 @@ def main():
             rec["tcp"].append(tcp)
             rec["goal"].append(goal)
             rec["drive"].append(d)
+            rec["box"].append(list(box))
+            rec["box_valid"].append(box_valid)
 
         elif event["id"] == "tick":
             with state_lock:
@@ -176,7 +190,8 @@ def main():
             for c in cmds:
                 if c == "/start" and not recording:
                     rec.clear()
-                    rec.update(t=[], qpos=[], qvel=[], tcp=[], goal=[], drive=[])
+                    rec.update(t=[], qpos=[], qvel=[], tcp=[], goal=[], drive=[],
+                               box=[], box_valid=[])
                     t0 = time.monotonic()
                     recording = True
                     print("[rsarm_web_input] ● 記録開始")
@@ -201,6 +216,7 @@ def main():
             if tcp is not None:
                 tcp_json = json.dumps({
                     "tcp": tcp, "goal": goal, **extra,
+                    "box": box[:2] if box_valid else None,
                     "recording": recording,
                     "n_samples": len(rec.get("t", [])) if recording else 0,
                     "episodes": episodes,

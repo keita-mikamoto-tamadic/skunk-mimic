@@ -93,6 +93,17 @@ class DoraBridge(Bridge):
         self._stopped = True
         print(f"[INFO] dora bridge: {reason}; holding the last targets")
 
+    def send_output(self, name: str, data: bytes) -> None:
+        """Publish an extra output of this node (raw struct bytes), e.g. view_rsarm's box_pose.
+
+        The output must be declared in the dataflow yaml. Dropped silently after the dataflow stopped."""
+        if self._stopped:
+            return
+        try:
+            self.node.send_output(name, self._pa.array(self._np.frombuffer(data, dtype=self._np.uint8)))
+        except RuntimeError as e:
+            self._stop(f"send failed ({str(e).splitlines()[0]})")
+
     def publish(self, sim_time, pos, vel, effort=None):
         if self._stopped:
             return

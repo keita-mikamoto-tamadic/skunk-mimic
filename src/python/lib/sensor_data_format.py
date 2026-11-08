@@ -53,3 +53,15 @@ def pack_tcp_state(rec):
 
 def unpack_tcp_state(buf, offset=0):
     return TcpState(*struct.unpack_from(TCP_STATE_FMT, buf, offset))
+
+BOX_POSE_FMT = "<dddddB7x"
+BOX_POSE_SIZE = struct.calcsize(BOX_POSE_FMT)  # 48
+BOX_POSE_FIELDS = ['timestamp', 'x', 'y', 'z', 'yaw', 'valid']
+BoxPose = namedtuple("BoxPose", BOX_POSE_FIELDS)
+BoxPose.__new__.__defaults__ = (0, 0, 0, 0, 0, 0,)
+
+def pack_box_pose(rec):
+    return struct.pack(BOX_POSE_FMT, *rec)
+
+def unpack_box_pose(buf, offset=0):
+    return BoxPose(*struct.unpack_from(BOX_POSE_FMT, buf, offset))

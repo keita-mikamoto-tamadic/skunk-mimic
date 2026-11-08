@@ -10,6 +10,13 @@ import struct
 from collections import namedtuple
 from pathlib import Path
 
+# mirror of tools/gen_data_format.py DEFAULT_TYPES (specs may omit "types")
+DEFAULT_TYPES = {
+    "double": {"py": "d", "size": 8, "align": 8},
+    "uint32": {"py": "I", "size": 4, "align": 4},
+    "uint8": {"py": "B", "size": 1, "align": 1},
+}
+
 
 class StructFormat:
     """One struct of the JSON: ``size``, ``pack(**fields)``, ``unpack_from(buf, offset)``."""
@@ -41,8 +48,9 @@ class StructFormat:
 def load_structs(path: str | Path) -> dict[str, StructFormat]:
     """All structs of a skunk-mimic data_format JSON without array fields, by name."""
     data = json.loads(Path(path).read_text())
+    types = data.get("types", DEFAULT_TYPES)
     return {
-        s["name"]: StructFormat(s, data["types"])
+        s["name"]: StructFormat(s, types)
         for s in data["structs"]
         if all(f.get("count", 1) == 1 for f in s["fields"])
     }

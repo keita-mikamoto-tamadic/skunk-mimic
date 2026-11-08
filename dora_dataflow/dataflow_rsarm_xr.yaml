@@ -53,6 +53,19 @@ nodes:
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
       motor_status: device_control_manager/motor_status
+      box_pose: realsense_box/box_pose
     outputs:
       - drive_command
       - home_command
+
+  # 箱位置の RealSense 推定 (シムの isaac_sim/box_pose と同じ受け口)。カメラ/ライブラリが
+  # 無くても valid=0 を送って動き続ける (start barrier・dataflow を塞がない)
+  - id: realsense_box
+    path: ../src/python/run_node.bash
+    args: realsense_box/realsense_box.py
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      tick: dora/timer/millis/33
+    outputs:
+      - box_pose

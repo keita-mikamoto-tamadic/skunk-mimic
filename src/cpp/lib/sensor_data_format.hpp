@@ -96,3 +96,20 @@ static_assert(offsetof(TcpState, center_y) == 64, "TcpState.center_y offset mism
 static_assert(offsetof(TcpState, center_z) == 72, "TcpState.center_z offset mismatch vs sensor_data.json");
 static_assert(offsetof(TcpState, r_max) == 80, "TcpState.r_max offset mismatch vs sensor_data.json");
 
+// 操作対象 (箱) のロボット基底座標での位置: isaac_sim は真値、実機は realsense_box の推定。受け口 (box_pose 入力) は両者で共通
+struct BoxPose {
+    double timestamp;  // 送信時刻 [s] (シム: sim 時刻, 実機: steady clock)
+    double x;  // 箱中心 x [m]
+    double y;  // 箱中心 y [m]
+    double z;  // 箱中心 z [m]
+    double yaw;  // z 軸まわりの向き [rad] (正方形の箱では mod π/2 の意味しかない)
+    uint8_t valid;  // 1 = 有効。実機で検出ロスト/カメラ未接続の間は 0
+};
+static_assert(sizeof(BoxPose) == 48, "BoxPose size mismatch vs sensor_data.json");
+static_assert(offsetof(BoxPose, timestamp) == 0, "BoxPose.timestamp offset mismatch vs sensor_data.json");
+static_assert(offsetof(BoxPose, x) == 8, "BoxPose.x offset mismatch vs sensor_data.json");
+static_assert(offsetof(BoxPose, y) == 16, "BoxPose.y offset mismatch vs sensor_data.json");
+static_assert(offsetof(BoxPose, z) == 24, "BoxPose.z offset mismatch vs sensor_data.json");
+static_assert(offsetof(BoxPose, yaw) == 32, "BoxPose.yaw offset mismatch vs sensor_data.json");
+static_assert(offsetof(BoxPose, valid) == 40, "BoxPose.valid offset mismatch vs sensor_data.json");
+

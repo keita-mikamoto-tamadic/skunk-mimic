@@ -33,6 +33,7 @@ nodes:
       motor_commands: rsarm_controller/motor_commands
     outputs:
       - motor_status
+      - box_pose
 
   # XR 入力 (docker_ws/xr_control の xr_input サービスとして起動する dynamic ノード)
   - id: xr_input
@@ -50,6 +51,7 @@ nodes:
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
       motor_status: isaac_sim/motor_status
+      box_pose: isaac_sim/box_pose
     outputs:
       - drive_command
       - home_command

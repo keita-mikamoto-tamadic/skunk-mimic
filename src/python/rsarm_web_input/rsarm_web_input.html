@@ -33,7 +33,7 @@
 <canvas id="plot" width="560" height="560"></canvas>
 <div id="legend">
   <kbd>↑</kbd><kbd>↓</kbd> = ±x / <kbd>←</kbd><kbd>→</kbd> = ±y / <kbd>W</kbd><kbd>S</kbd> = ±z
-  — 緑 = TCP (軌跡付き) / 橙十字 = 目標 / 白円 = 到達半径 (現在高さでの断面)。上 = +x [m]
+  — 緑 = TCP (軌跡付き) / 橙十字 = 目標 / 青四角 = 箱 (シム真値 / RealSense) / 白円 = 到達半径。上 = +x [m]
 </div>
 <script>
 function post(p) { fetch(p, { method: "POST" }).catch(() => {}); }
@@ -103,6 +103,12 @@ async function poll() {
   const [tx, ty] = toPx(st.tcp[0], st.tcp[1]);
   cx.fillStyle = "#4caf50";
   cx.beginPath(); cx.arc(tx, ty, 6, 0, 6.283); cx.fill();
+  // 箱 (青四角): シム真値 / RealSense 推定。valid=0 の間は消える
+  if (st.box) {
+    const [bx, by] = toPx(st.box[0], st.box[1]);
+    cx.fillStyle = "#4f8fff";
+    cx.fillRect(bx - 6, by - 6, 12, 12);
+  }
 }
 setInterval(poll, 100);
 </script>

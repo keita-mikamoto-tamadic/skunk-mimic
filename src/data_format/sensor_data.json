@@ -199,6 +199,42 @@
           "doc": "作業球半径 [m] (肘伸び切りマージン込み)"
         }
       ]
+    },
+    {
+      "name": "BoxPose",
+      "doc": "操作対象 (箱) のロボット基底座標での位置: isaac_sim は真値、実機は realsense_box の推定。受け口 (box_pose 入力) は両者で共通",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "double",
+          "doc": "送信時刻 [s] (シム: sim 時刻, 実機: steady clock)"
+        },
+        {
+          "name": "x",
+          "type": "double",
+          "doc": "箱中心 x [m]"
+        },
+        {
+          "name": "y",
+          "type": "double",
+          "doc": "箱中心 y [m]"
+        },
+        {
+          "name": "z",
+          "type": "double",
+          "doc": "箱中心 z [m]"
+        },
+        {
+          "name": "yaw",
+          "type": "double",
+          "doc": "z 軸まわりの向き [rad] (正方形の箱では mod π/2 の意味しかない)"
+        },
+        {
+          "name": "valid",
+          "type": "uint8",
+          "doc": "1 = 有効。実機で検出ロスト/カメラ未接続の間は 0"
+        }
+      ]
     }
   ]
 }
