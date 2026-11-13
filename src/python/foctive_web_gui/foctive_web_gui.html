@@ -93,6 +93,7 @@
 <div class="tabs">
   <button data-tab="ctl" id="tab-ctl-btn">操作</button>
   <button data-tab="prm">パラメータ</button>
+  <button data-tab="cap" id="tab-cap-btn">電流ステップ</button>
 </div>
 
 <!-- ===== 操作 ===== -->
@@ -189,8 +190,8 @@
   </fieldset>
   <fieldset>
     <legend>摩擦キャリブ (モータが正転・逆転します)</legend>
-    <p class="note">無負荷・自由回転で実行。torq_const [29] と cur_q_mx/mn [19/20] の設定が必要。
-      最高速度は velocity_limit [23] の 8 割 (0 以下なら 20 rad/s)。所要 10〜15 秒。
+    <p class="note">無負荷・自由回転で実行。torq_const [29]、cur_q_mx/mn [19/20]、imp_kp/imp_kd [27/28] の設定が必要。
+      最高速度は velocity_limit [23] の 8 割 (0 以下なら 20 rad/s)。所要約 40 秒。
       static/coulomb/viscous friction・stribeck_velocity [38/48/39/49] を自動更新 (残すには EEPROM 保存)。
       補償を有効にするには control_reg [36] に 1 (bit0) を書き込む。</p>
     <div class="row">
@@ -204,6 +205,24 @@
       <button id="setpos">設定</button>
     </div>
   </fieldset>
+</div>
+
+<!-- ===== 電流ステップ (RAM キャプチャ) ===== -->
+<div class="tab" id="tab-cap">
+  <p class="note">選んだ軸に d 軸または q 軸の電流ステップを掛け、ファームの ISR 周期で実測電流を記録します
+    (FOCTIVE の RAM キャプチャ)。全軸 OFF のときだけ実行でき、記録・読み出しが終わると自動でサーボ OFF。
+    q 軸はトルクが出るので軸が回ります (ファームが cur_q_mn/mx でクランプ)。d 軸は基本的に回りません。</p>
+  <div class="row" style="margin-bottom:.8rem">
+    <label>電流
+      <select id="cap-ch"><option value="0">d 軸 (cur_d)</option><option value="1" selected>q 軸 (cur_q)</option></select></label>
+    <label>ステップ [A]<input id="cap-amp" type="number" step="0.1" value="1.0"></label>
+    <label>点数 (1〜400)<input id="cap-num" type="number" step="1" min="1" max="400" value="400"></label>
+    <label>サンプル周期 [µs]<input id="cap-dt" type="number" step="1" value="25"></label>
+    <button class="danger" id="cap-run">ステップ実行</button>
+    <button id="cap-csv" disabled>CSV 保存</button>
+  </div>
+  <div id="cap-stats" style="font-size:.85rem;color:#9aa;margin-bottom:.5rem"></div>
+  <div id="cap-chart"></div>
 </div>
 
 <div id="log"></div>
@@ -325,7 +344,7 @@ $("calib").onclick = async () => {
 };
 $("fcalib").onclick = async () => {
   if (!confirm(`軸 ${prmAxis()} の摩擦キャリブを実行します。\nモータが正転・逆転します。無負荷・自由回転になっていますか？`)) return;
-  log("摩擦キャリブ中… (10〜15 秒、最大 60 秒)");
+  log("摩擦キャリブ中… (約 40 秒、最大 60 秒)");
   const j = await settings("fcalib");
   if (!j.ok) return;
   log("摩擦キャリブ完了。推定値を読み出します", "ok");
@@ -340,6 +359,61 @@ $("setpos").onclick = async () => {
 };
 
 // ---- タブ --------------------------------------------------------------
+// ---- 電流ステップ (RAM キャプチャ) ----------------------------------------
+let capPlot = null, capLast = null;
+function capStats(y, target, dt){
+  // 最終値 = 後ろ 10% の平均。立ち上がり = 初期値→最終値の 10%→90% 到達時間
+  const n = y.length; if (n < 4) return "";
+  const y0 = y[0], tail = y.slice(Math.floor(n * 0.9));
+  const yf = tail.reduce((a, b) => a + b, 0) / tail.length;
+  const span = yf - y0;
+  const cross = r => { const lv = y0 + r * span; const i = y.findIndex(v => span >= 0 ? v >= lv : v <= lv); return i; };
+  const i10 = cross(0.1), i90 = cross(0.9);
+  const rise = (i10 >= 0 && i90 >= 0) ? ((i90 - i10) * dt * 1e3).toFixed(3) + " ms" : "--";
+  const peak = span >= 0 ? Math.max(...y) : Math.min(...y);
+  const os = Math.abs(span) > 1e-6 ? ((peak - yf) / span * 100).toFixed(1) + " %" : "--";
+  return `目標 ${target.toFixed(3)} A ／ 最終値 ${yf.toFixed(3)} A (誤差 ${(yf - target).toFixed(3)} A) ／ `
+       + `立ち上がり 10–90% ${rise} ／ オーバーシュート ${os} ／ ${n} 点 × ${(dt * 1e6).toFixed(1)} µs`;
+}
+function capDraw(j, dt){
+  const xs = j.data.map((_, i) => i * dt * 1e3);              // ms
+  const tgt = j.data.map((_, i) => i === 0 ? 0 : j.amp);        // 1 点目はステップ直前
+  const label = j.channel === 0 ? "cur_d [A]" : "cur_q [A]";
+  if (capPlot) capPlot.destroy();
+  capPlot = new uPlot({ width: $("cap-chart").clientWidth || 800, height: 320,
+    scales: { x: { time: false } },
+    series: [{ label: "t [ms]", value: (_, v) => v == null ? "--" : v.toFixed(3) },
+             { label, stroke: "hsl(200 80% 60%)", width: 1.6, value: (_, v) => v == null ? "--" : v.toFixed(4) },
+             { label: "目標", stroke: "hsl(30 80% 60%)", width: 1, dash: [6, 4] }],
+    axes: [{ stroke:"#9aa", grid:{ stroke:"#222732" }, label: "t [ms]" }, { stroke:"#9aa", grid:{ stroke:"#222732" } }] },
+    [xs, j.data, tgt], $("cap-chart"));
+  $("cap-stats").textContent = capStats(j.data, j.amp, dt);
+}
+$("cap-run").onclick = async () => {
+  const ch = parseInt($("cap-ch").value, 10), amp = parseFloat($("cap-amp").value);
+  const num = parseInt($("cap-num").value, 10), dt = parseFloat($("cap-dt").value) * 1e-6;
+  if (!(num >= 1 && num <= 400)) { log("点数は 1〜400", "err"); return; }
+  if (!confirm(`軸 ${prmAxis()} に ${ch === 0 ? "d" : "q"} 軸 ${amp} A のステップを掛けます。${ch === 1 ? "\n軸が回ります。" : ""}`)) return;
+  log(`電流ステップ実行 (${ch === 0 ? "cur_d" : "cur_q"} ${amp} A, ${num} 点)…`);
+  const j = await settings("capture", { channel: ch, value: amp, num_samples: num });
+  if (j.data && j.data.length) {
+    capLast = Object.assign({ dt }, j); $("cap-csv").disabled = false;
+    capDraw(j, dt);
+    log(`キャプチャ ${j.ok ? "完了" : "未完了"} (${j.count}/${j.num_samples} 点) → サーボ OFF`, j.ok ? "ok" : "err");
+  }
+};
+$("cap-csv").onclick = () => {
+  if (!capLast) return;
+  const name = capLast.channel === 0 ? "cur_d" : "cur_q";
+  const rows = ["t_s," + name + "_A,target_A"].concat(
+    capLast.data.map((v, i) => `${(i * capLast.dt).toExponential(6)},${v},${i === 0 ? 0 : capLast.amp}`));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], { type: "text/csv" }));
+  a.download = `ram_capture_${name}_${capLast.amp}A_${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+};
+addEventListener("resize", () => { if (capPlot) capPlot.setSize({ width: $("cap-chart").clientWidth, height: 320 }); });
+
 function showTab(name){
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
@@ -437,6 +511,7 @@ setInterval(() => {
   $("axis").onchange = () => { current = {}; renderParams(); };
   if (!CFG.control) {   // ロボット構成: 操作は RCM が持つ
     $("tab-ctl-btn").style.display = "none";
+    $("tab-cap-btn").style.display = "none";   // capture_request は操作構成でだけ DCM に配線
     if (!CFG.enable) $("off").style.display = "none";
   }
   if (CFG.enable) $("start").style.display = "";

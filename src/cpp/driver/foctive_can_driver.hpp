@@ -42,6 +42,10 @@ public:
   bool Calibrate(int device_id, float volt_d, float* out_pos, int timeout_ms) override;
   // 摩擦キャリブ(cmd=3)。完了(done=1)で true。推定値は保持 MotParam にも反映。
   bool FrictionCalibrate(int device_id, int timeout_ms) override;
+  // RAM キャプチャ(msg bit 7)。開始 → 全点読み出し → Idle (サーボ OFF) を一括で行う。
+  bool RamCapture(int device_id, uint8_t channel, uint16_t num_samples,
+                  float cur_d, float cur_q, float* out_data, size_t capacity,
+                  uint32_t* out_count, int timeout_ms) override;
   // 現在位置設定(cmd=110)。現在の機械角を target_pos として読ませる。
   // ファームが適用した offset を out_offset に書き、true を返す。
   bool AnyValPosOffset(int device_id, float target_pos,

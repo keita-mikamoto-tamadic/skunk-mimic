@@ -15,7 +15,8 @@ namespace Foctive {
     kPositionControl  = 4,
     kTorqueFB         = 5,
     kImpedanceControl = 6,
-    // 7~14: reserve
+    kRamCapture       = 7,   // 電流ステップ応答の RAM キャプチャ (応答形式が通常と別)
+    // 8~14: reserve
     kSettings         = 15,  // サーボ OFF
   };
 
@@ -168,6 +169,48 @@ namespace Foctive {
     }
   }
   
+  // ---- RAM キャプチャ (message bit=7) ----
+  // 指令: [channel u8, reserved u8, num_samples u16, cur_d f32, cur_q f32, read_index u16] = 14 byte
+  // アイドルから入った時だけ記録開始 (channel/num/cur_d/cur_q はその時の値のみ有効)。
+  // 以降は read_index を進めて送り続け、応答で記録値を受け取る。解除は Idle。
+  inline void MakeRamCapture(uint8_t device_id, uint8_t channel, uint16_t num_samples,
+                             float cur_d, float cur_q, uint16_t read_index,
+                             CanFdFrame& out) {
+    out.canid_ = MakeCanId(static_cast<uint8_t>(MsgBit::kRamCapture), device_id);
+    out.data[0] = channel;
+    out.data[1] = 0;
+    std::memcpy(&out.data[2], &num_samples, 2);
+    std::memcpy(&out.data[4], &cur_d, 4);
+    std::memcpy(&out.data[8], &cur_q, 4);
+    std::memcpy(&out.data[12], &read_index, 2);
+    out.size = 14;
+  }
+
+  // 応答: [mode u8, alarm u8, full u8, reserved u8, count u16, read_index u16, data f32 × n]
+  // n は CAN-FD の DLC パディングを含むので、有効点数は count - read_index で上限を取ること。
+  struct CaptureReply {
+    uint8_t  mode = 0;
+    uint8_t  alarm = 0;
+    bool     full = false;
+    uint16_t count = 0;       // 記録済み点数 (キャプチャに入った最初の応答は 0)
+    uint16_t read_index = 0;  // 指令の値をそのまま返す
+    const uint8_t* data = nullptr;  // float × n の先頭
+    size_t   max_points = 0;  // フレーム長から見た最大点数 (パディング込み)
+  };
+  constexpr size_t kCaptureHeaderBytes = 8;
+
+  inline bool ParseCaptureReply(const CanFdFrame& frame, CaptureReply& out) {
+    if (frame.size < kCaptureHeaderBytes) return false;
+    out.mode = frame.data[0];
+    out.alarm = frame.data[1];
+    out.full = (frame.data[2] != 0);
+    std::memcpy(&out.count, &frame.data[4], 2);
+    std::memcpy(&out.read_index, &frame.data[6], 2);
+    out.data = &frame.data[kCaptureHeaderBytes];
+    out.max_points = (frame.size - kCaptureHeaderBytes) / 4;
+    return true;
+  }
+
   // ---- 設定モード(message bit=15)送信フレーム ----
   // 共通のヘッダ(CAN ID と cmd バイト)をセットして size を 1 にする
   inline void StartSettingsFrame(SettingsCmd cmd, uint8_t device_id, CanFdFrame& out) {
@@ -178,7 +221,7 @@ namespace Foctive {
 
   // cmd=1 電気角キャリブ要求: [cmd, float volt_d]
   // volt_d はロックベクトル印加電圧。モータが実際に回り、完了まで数秒かかる。
-  // cmd=3 摩擦キャリブ要求: [cmd] のみ。モータが正転/逆転して約 10〜15 秒かかる。
+  // cmd=3 摩擦キャリブ要求: [cmd] のみ。モータが正転/逆転して約 40 秒かかる。
   // 無負荷・自由回転が前提。torq_const と cur_q_mx/mn の設定が必要。
   inline void MakeFrictionCalib(uint8_t device_id, CanFdFrame& out) {
     StartSettingsFrame(SettingsCmd::kFrictionCalib, device_id, out);

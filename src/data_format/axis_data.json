@@ -18,6 +18,12 @@
       "size": 1,
       "align": 1,
       "py": "B"
+    },
+    "float": {
+      "cpp": "float",
+      "size": 4,
+      "align": 4,
+      "py": "f"
     }
   },
   "structs": [
@@ -468,6 +474,64 @@
           "count": 64,
           "index": 8,
           "doc": "電気角オフセット LUT (wire index 8, 64要素)"
+        }
+      ]
+    },
+    {
+      "name": "CaptureRequest",
+      "doc": "foctive_web_gui → device_control_manager: FOCTIVE RAM キャプチャ (電流ステップ応答) 要求。DCM が開始→全点読み出し→Idle (サーボ OFF) まで一括で行う",
+      "fields": [
+        {
+          "name": "device_id",
+          "type": "uint8",
+          "doc": "対象デバイス"
+        },
+        {
+          "name": "channel",
+          "type": "uint8",
+          "doc": "記録する実測電流 0 = cur_d, 1 = cur_q"
+        },
+        {
+          "name": "num_samples",
+          "type": "uint32",
+          "doc": "記録点数 1〜400 (ファームの ISR = PWM 周期で 1 点)"
+        },
+        {
+          "name": "cur_d",
+          "type": "float",
+          "doc": "ステップ目標 d 軸電流 [A]"
+        },
+        {
+          "name": "cur_q",
+          "type": "float",
+          "doc": "ステップ目標 q 軸電流 [A] (ファームが cur_q_mn/mx でクランプ)"
+        }
+      ]
+    },
+    {
+      "name": "CaptureResult",
+      "doc": "device_control_manager → foctive_web_gui: RAM キャプチャ結果。ok=0 でも記録できた分は count に入る",
+      "fields": [
+        {
+          "name": "ok",
+          "type": "uint8",
+          "doc": "1=全点取得, 0=失敗/タイムアウト/非対応"
+        },
+        {
+          "name": "channel",
+          "type": "uint8",
+          "doc": "要求の channel をそのまま返す"
+        },
+        {
+          "name": "count",
+          "type": "uint32",
+          "doc": "data の有効点数"
+        },
+        {
+          "name": "data",
+          "type": "float",
+          "count": 400,
+          "doc": "記録値 [A] (1 点目はステップ直前)"
         }
       ]
     }

@@ -33,9 +33,11 @@ nodes:
         queue_size: 1
       settings_result: device_control_manager/settings_result
       param_dump: device_control_manager/param_dump
+      capture_result: device_control_manager/capture_result
     outputs:
       - motor_commands
       - settings_request
+      - capture_request      # 電流ステップ (RAM キャプチャ) タブ
 
   - id: device_control_manager
     path: ../src/cpp/node/device_control_manager/build/device_control_manager
@@ -45,9 +47,11 @@ nodes:
       tick: dora/timer/millis/10
       motor_commands: foctive_web_gui/motor_commands
       settings_request: foctive_web_gui/settings_request
+      capture_request: foctive_web_gui/capture_request
     outputs:
       - motor_status
       - imu_data
       - latency
       - settings_result
       - param_dump
+      - capture_result

@@ -60,10 +60,18 @@ public:
     virtual bool Calibrate(int device_id, float volt_d,
                            float* out_pos, int timeout_ms) = 0;
 
-    // 摩擦キャリブ(cmd=3)。無負荷・自由回転でモータが正転/逆転し、約 10〜15 秒。
+    // 摩擦キャリブ(cmd=3)。無負荷・自由回転でモータが正転/逆転し、約 40 秒。
     // static/coulomb/viscous friction と stribeck_velocity をファームが推定・更新する
     // (永続化は cmd=100)。パラメータ機能を持たないドライバ(moteus/dummy)は false。
     virtual bool FrictionCalibrate(int device_id, int timeout_ms) = 0;
+
+    // RAM キャプチャ(FOCTIVE msg bit 7)。cur_d/cur_q のステップを掛け、channel
+    // (0 = cur_d, 1 = cur_q) の実測電流を ISR 周期で num_samples 点記録し、全点を
+    // out_data へ読み出す。終了時 (失敗含む) は必ず Idle を送ってサーボ OFF にする。
+    // out_count には取得できた点数。全点取得で true。非対応ドライバは false。
+    virtual bool RamCapture(int device_id, uint8_t channel, uint16_t num_samples,
+                            float cur_d, float cur_q, float* out_data, size_t capacity,
+                            uint32_t* out_count, int timeout_ms) = 0;
 
     // 現在位置設定(cmd=110)。現在の機械角を target_pos として読ませる。
     // ファームが適用した offset を out_offset へ書く。

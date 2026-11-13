@@ -28,6 +28,9 @@ public:
     bool LoadDefaultParams(int, uint8_t*, int) override { return false; }
     bool Calibrate(int, float, float*, int) override { return false; }
     bool FrictionCalibrate(int, int) override { return false; }
+    bool RamCapture(int, uint8_t, uint16_t, float, float, float*, size_t, uint32_t*, int) override {
+        return false;
+    }
     bool AnyValPosOffset(int, float, float*, int) override { return false; }
 
 private:

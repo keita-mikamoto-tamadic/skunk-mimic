@@ -39,11 +39,13 @@ constexpr const char* kInputTick          = "tick";
 constexpr const char* kInputMotorCommands = "motor_commands";
 constexpr const char* kInputImuData       = "raw_imu";
 constexpr const char* kInputSettingsRequest = "settings_request";
+constexpr const char* kInputCaptureRequest  = "capture_request";
 constexpr const char* kOutputMotorStatus  = "motor_status";
 constexpr const char* kOutputImuData      = "imu_data";
 constexpr const char* kOutputLatency      = "latency";
 constexpr const char* kOutputSettingsResult = "settings_result";
 constexpr const char* kOutputParamDump      = "param_dump";
+constexpr const char* kOutputCaptureResult  = "capture_result";
 
 // 制御ループ (メインスレッド) だけを SCHED_FIFO にする。
 //   - CPU の割り当ては dataflow yaml の cpu_affinity (dora が pre_exec で全スレッドに適用)
@@ -361,6 +363,40 @@ int main() {
                     }
                 }
             }
+            else if (id == kInputCaptureRequest) {
+                // RAM キャプチャ (FOCTIVE 電流ステップ応答)。サーボ OFF 前提で、
+                // ドライバが開始 → 全点読み出し → Idle (自動サーボ OFF) まで行う。
+                // 400 点で記録 10 ms + 読み出し ~30 往復なので短時間だが、その間
+                // ループはブロックする (設定モードと同じ)。
+                CaptureRequest req = ReceiveStructArray<CaptureRequest>(arr, 1)[0];
+                CaptureResult res{};
+                res.channel = req.channel;
+                auto it = driver_by_device.find(req.device_id);
+                if (it == driver_by_device.end()) {
+                    std::cerr << "capture_request: unknown device_id "
+                              << static_cast<int>(req.device_id) << std::endl;
+                } else {
+                    constexpr size_t kCap = sizeof(res.data) / sizeof(res.data[0]);
+                    const uint16_t num = static_cast<uint16_t>(
+                        req.num_samples < kCap ? req.num_samples : kCap);
+                    bool ok = it->second->RamCapture(
+                        req.device_id, req.channel, num, req.cur_d, req.cur_q,
+                        res.data, kCap, &res.count, 2000);
+                    res.ok = ok ? 1 : 0;
+                    // ドライバが Idle を送った軸は保持指令も OFF に揃える
+                    for (size_t i = 0; i < axis_count; ++i) {
+                        if (config.axes[i].device_id == req.device_id) {
+                            latest_commands[i] = AxisRef{};
+                            latest_commands[i].motor_state = MotorState::OFF;
+                        }
+                    }
+                    std::cout << "ram capture: device " << static_cast<int>(req.device_id)
+                              << " ch=" << static_cast<int>(req.channel)
+                              << " got " << res.count << "/" << num
+                              << (ok ? "" : " (incomplete)") << " -> idle" << std::endl;
+                }
+                ZeroCopySendStruct(node, kOutputCaptureResult, res);
+            }
             else if (id == kInputSettingsRequest) {
                 // 設定モード要求(サーボOFF前提)。cmd で dispatch。
                 SettingsRequest req = ReceiveStructArray<SettingsRequest>(arr, 1)[0];
@@ -395,7 +431,7 @@ int main() {
                         std::memcpy(&res.value, &pos, 4);  // 完了時の機械角
                         break;
                     }
-                    case 3: {  // 摩擦キャリブ(無負荷・自由回転。モータが回り 10〜15 秒)
+                    case 3: {  // 摩擦キャリブ(無負荷・自由回転。モータが回り約 40 秒)
                         // ファームに打ち切りが無く動き出し探索次第で延びるので長めに待つ。
                         // 推定値は応答に載らないので、上位は完了後に cmd=102 で読み直す。
                         bool ok = driver->FrictionCalibrate(req.device_id, 60000);

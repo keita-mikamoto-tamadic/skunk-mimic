@@ -351,3 +351,31 @@ inline constexpr Desc kDesc[kCount] = {
 };
 }  // namespace param_scalars
 
+// foctive_web_gui → device_control_manager: FOCTIVE RAM キャプチャ (電流ステップ応答) 要求。DCM が開始→全点読み出し→Idle (サーボ OFF) まで一括で行う
+struct CaptureRequest {
+    uint8_t device_id;  // 対象デバイス
+    uint8_t channel;  // 記録する実測電流 0 = cur_d, 1 = cur_q
+    uint32_t num_samples;  // 記録点数 1〜400 (ファームの ISR = PWM 周期で 1 点)
+    float cur_d;  // ステップ目標 d 軸電流 [A]
+    float cur_q;  // ステップ目標 q 軸電流 [A] (ファームが cur_q_mn/mx でクランプ)
+};
+static_assert(sizeof(CaptureRequest) == 16, "CaptureRequest size mismatch vs axis_data.json");
+static_assert(offsetof(CaptureRequest, device_id) == 0, "CaptureRequest.device_id offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureRequest, channel) == 1, "CaptureRequest.channel offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureRequest, num_samples) == 4, "CaptureRequest.num_samples offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureRequest, cur_d) == 8, "CaptureRequest.cur_d offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureRequest, cur_q) == 12, "CaptureRequest.cur_q offset mismatch vs axis_data.json");
+
+// device_control_manager → foctive_web_gui: RAM キャプチャ結果。ok=0 でも記録できた分は count に入る
+struct CaptureResult {
+    uint8_t ok;  // 1=全点取得, 0=失敗/タイムアウト/非対応
+    uint8_t channel;  // 要求の channel をそのまま返す
+    uint32_t count;  // data の有効点数
+    float data[400];  // 記録値 [A] (1 点目はステップ直前)
+};
+static_assert(sizeof(CaptureResult) == 1608, "CaptureResult size mismatch vs axis_data.json");
+static_assert(offsetof(CaptureResult, ok) == 0, "CaptureResult.ok offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureResult, channel) == 1, "CaptureResult.channel offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureResult, count) == 4, "CaptureResult.count offset mismatch vs axis_data.json");
+static_assert(offsetof(CaptureResult, data) == 8, "CaptureResult.data offset mismatch vs axis_data.json");
+

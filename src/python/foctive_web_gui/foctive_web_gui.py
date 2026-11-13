@@ -25,6 +25,7 @@ DCM は成功時 param_dump → settings_result の順で返す。
   ROBOT_CONFIG              robot_config JSON (相対パスはリポジトリルート基準)
   FOCTIVE_WEB_GUI_PORT      HTTP ポート (既定 8780)
   FOCTIVE_WEB_GUI_CONTROL   1=操作タブ有効 (既定) / 0=無効 (motor_commands を送らない)
+  (電流ステップタブ: capture_request → DCM → capture_result。CONTROL=1 の構成でのみ配線)
   FOCTIVE_WEB_GUI_ENABLE    1=開始/OFF ボタンで "enable" (uint8 1/0) を送る。
                             motor_commands を別ノード (position_exchanger 等) が持つ構成用。
                             CONTROL=0 と組み合わせる。
@@ -48,6 +49,7 @@ from lib.axis_data_format import (  # noqa: E402  自動生成(axis_data.json �
     SettingsRequest, pack_settings_request, unpack_settings_result,
     unpack_param_scalars, PARAM_SCALARS_FIELDS, PARAM_SCALARS_WIRE_INDEX,
     PARAM_SCALARS_WIRE_REPR,
+    CaptureRequest, pack_capture_request, unpack_capture_result,
 )
 from lib import robot_config  # noqa: E402
 
@@ -84,6 +86,7 @@ SETTINGS_OPS = {
     "save":    (100, 2.0),
     "load":    (101, 2.0),
     "calib":   (1, 33.0),   # DCM 30s + 余裕 (バーニア有効時は mt プローブで約2倍かかる)
+    "capture": (None, 5.0),  # RAM キャプチャ (capture_request。DCM 2s + 余裕)
     "fcalib":  (3, 65.0),   # 摩擦キャリブ。ファームに打ち切り無し → DCM 60s + 余裕
     "setpos":  (110, 1.0),
 }
@@ -187,8 +190,9 @@ SET_Q = queue.Queue(maxsize=8)    # SettingsJob
 
 
 class SettingsJob:
-    def __init__(self, op, axis, index=0, value=0.0):
+    def __init__(self, op, axis, index=0, value=0.0, extra=None):
         self.op = op
+        self.extra = extra or {}  # capture: channel / num_samples / amp
         self.axis = axis
         self.cmd, self.timeout = SETTINGS_OPS[op]
         self.index = index
@@ -351,7 +355,18 @@ class Handler(BaseHTTPRequestHandler):
             if op == "pwrite" and index == LUT_INDEX:
                 raise ValueError("LUT (index 8) は書き込み不可")
             value = float(body.get("value", 0.0))
-            job = SettingsJob(op, axis, index, value)
+            extra = None
+            if op == "capture" and not CONTROL_ENABLED:
+                raise ValueError("電流ステップは操作有効の構成でのみ (capture_request 未配線)")
+            if op == "capture":
+                channel = int(body.get("channel", 1))
+                if channel not in (0, 1):
+                    raise ValueError("channel は 0 (cur_d) か 1 (cur_q)")
+                num = int(body.get("num_samples", 400))
+                if not 1 <= num <= 400:
+                    raise ValueError("num_samples は 1〜400")
+                extra = {"channel": channel, "num_samples": num, "amp": value}
+            job = SettingsJob(op, axis, index, value, extra)
         except (ValueError, TypeError) as e:
             self._json(400, {"ok": False, "error": str(e)})
             return
@@ -512,6 +527,9 @@ class GuiNode:
         if reason:
             job.finish({"ok": False, "error": reason})
             return
+        if job.op == "capture":
+            self.send_capture(job)
+            return
         if job.op == "pwrite":
             raw = encode_param(job.index, job.value)
         elif job.op in ("calib", "setpos"):
@@ -527,6 +545,35 @@ class GuiNode:
         self.node.send_output("settings_request", u8_array(pack_settings_request(req)))
         print(f"[foctive_web_gui] settings: {job.op} axis={job.axis} "
               f"index={job.index} value={job.value}")
+
+    def send_capture(self, job):
+        # 選んだ軸 (channel) にだけステップを掛け、同じ軸の実測電流を記録する
+        ch, amp = job.extra["channel"], job.extra["amp"]
+        req = CaptureRequest(device_id=AXES[job.axis].device_id, channel=ch,
+                             num_samples=job.extra["num_samples"],
+                             cur_d=amp if ch == 0 else 0.0,
+                             cur_q=amp if ch == 1 else 0.0)
+        job.deadline = time.monotonic() + job.timeout
+        self.pending = job
+        with SHARED.lock:
+            SHARED.busy = job.op
+        self.node.send_output("capture_request", u8_array(pack_capture_request(req)))
+        print(f"[foctive_web_gui] capture: axis={job.axis} ch={ch} amp={amp} "
+              f"num={job.extra['num_samples']}")
+
+    def on_capture_result(self, raw):
+        job = self.pending
+        if job is None or job.op != "capture":
+            return
+        res = unpack_capture_result(raw)
+        data = list(res.data[:res.count])
+        out = {"ok": bool(res.ok), "op": "capture", "channel": res.channel,
+               "count": res.count, "num_samples": job.extra["num_samples"],
+               "amp": job.extra["amp"], "data": data}
+        if not res.ok:
+            out["error"] = (f"キャプチャ未完了 ({res.count}/{job.extra['num_samples']} 点。"
+                            "torq/電流リミット・配線・ファーム版を確認)")
+        self.finish_pending(out)
 
     def finish_pending(self, result):
         job = self.pending
@@ -611,6 +658,8 @@ class GuiNode:
                         self.on_settings_result(raw)
                     elif eid == "param_dump":
                         self.on_param_dump(raw)
+                    elif eid == "capture_result":
+                        self.on_capture_result(raw)
                     elif eid == "state_status" and raw:
                         with SHARED.lock:
                             SHARED.robot_state = raw[0]

@@ -474,6 +474,70 @@ bool FoctiveCanDriver::Calibrate(int device_id, float volt_d,
   return reply.ok;  // done=1 で true
 }
 
+bool FoctiveCanDriver::RamCapture(int device_id, uint8_t channel, uint16_t num_samples,
+                                  float cur_d, float cur_q, float* out_data,
+                                  size_t capacity, uint32_t* out_count, int timeout_ms) {
+  // 1 フレーム往復の待ち。応答が無ければ同じ read_index で再送する
+  constexpr int kReplyWaitMs = 5;
+  const uint8_t dev = static_cast<uint8_t>(device_id);
+  const uint16_t want = static_cast<uint16_t>(
+      num_samples < capacity ? num_samples : capacity);  // ファーム側も 1〜400 にクランプ
+  uint16_t index = 0;
+  bool done = false;
+
+  uint8_t rx[kMaxFrameSize];
+  size_t rxlen;
+  auto deadline = std::chrono::steady_clock::now()
+                  + std::chrono::milliseconds(timeout_ms);
+
+  while (!done && std::chrono::steady_clock::now() < deadline) {
+    // アイドルから入った最初のフレームで記録開始。以降は read_index だけが意味を持つ
+    Foctive::CanFdFrame tx;
+    Foctive::MakeRamCapture(dev, channel, num_samples, cur_d, cur_q, index, tx);
+    comm_.SendFrame(tx.canid_, tx.data, tx.size, /*extended=*/false);
+
+    auto reply_deadline = std::chrono::steady_clock::now()
+                          + std::chrono::milliseconds(kReplyWaitMs);
+    while (std::chrono::steady_clock::now() < reply_deadline) {
+      uint32_t can_id;
+      if (!comm_.ReceiveAnyFrame(&can_id, rx, &rxlen, kReplyWaitMs)) break;
+      if (Foctive::ParseDevId(static_cast<uint16_t>(can_id)) != device_id) continue;
+      if (Foctive::ParseMsgBit(static_cast<uint16_t>(can_id)) != Foctive::MsgBit::kRamCapture)
+        continue;  // 直前の Idle 応答などの残り
+
+      Foctive::CanFdFrame frame;
+      frame.canid_ = static_cast<uint16_t>(can_id);
+      std::memcpy(frame.data, rx, rxlen);
+      frame.size = static_cast<uint8_t>(rxlen);
+      Foctive::CaptureReply reply;
+      if (!Foctive::ParseCaptureReply(frame, reply) || reply.read_index != index) continue;
+
+      // 有効点数は count - index (フレーム長は DLC パディング込みなので上限にだけ使う)
+      const uint16_t avail = reply.count > index ? reply.count - index : 0;
+      size_t n = avail < reply.max_points ? avail : reply.max_points;
+      if (index + n > want) n = want - index;
+      std::memcpy(&out_data[index], reply.data, n * sizeof(float));
+      index += static_cast<uint16_t>(n);
+      done = reply.full && index >= (reply.count < want ? reply.count : want);
+      break;
+    }
+  }
+
+  // 自動サーボ OFF: 成否に関わらず Idle を送る。周期再送用の最後のフレームも Idle に
+  // 差し替える (残すと次 tick にキャプチャ指令が再送され記録が再開してしまう)
+  Foctive::Command off;
+  off.mode = MotorState::OFF;
+  Foctive::CanFdFrame idle;
+  Foctive::Make(off, dev, idle);
+  comm_.SendFrame(idle.canid_, idle.data, idle.size, /*extended=*/false);
+  for (auto& f : last_frames_) {
+    if (Foctive::ParseDevId(f.canid_) == device_id) f = idle;
+  }
+
+  if (out_count) *out_count = index;
+  return done;
+}
+
 bool FoctiveCanDriver::FrictionCalibrate(int device_id, int timeout_ms) {
   // cmd=3 摩擦キャリブ要求 [3] → 完了通知 [3, done, Fs, Fc, Fv, vs]。
   // ファームに打ち切り時間は無く、動き出し探索 (0.5 A/s) 次第で長くなりうる。

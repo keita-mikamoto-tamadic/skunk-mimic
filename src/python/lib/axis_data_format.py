@@ -76,3 +76,36 @@ def unpack_param_scalars(buf, offset=0):
         if c > 1: vals.append(flat[pos:pos + c]); pos += c
         else: vals.append(flat[pos]); pos += 1
     return ParamScalars(*vals)
+
+CAPTURE_REQUEST_FMT = "<BB2xIff"
+CAPTURE_REQUEST_SIZE = struct.calcsize(CAPTURE_REQUEST_FMT)  # 16
+CAPTURE_REQUEST_FIELDS = ['device_id', 'channel', 'num_samples', 'cur_d', 'cur_q']
+CaptureRequest = namedtuple("CaptureRequest", CAPTURE_REQUEST_FIELDS)
+CaptureRequest.__new__.__defaults__ = (0, 0, 0, 0, 0,)
+
+def pack_capture_request(rec):
+    return struct.pack(CAPTURE_REQUEST_FMT, *rec)
+
+def unpack_capture_request(buf, offset=0):
+    return CaptureRequest(*struct.unpack_from(CAPTURE_REQUEST_FMT, buf, offset))
+
+CAPTURE_RESULT_FMT = "<BB2xIffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+CAPTURE_RESULT_SIZE = struct.calcsize(CAPTURE_RESULT_FMT)  # 1608
+CAPTURE_RESULT_FIELDS = ['ok', 'channel', 'count', 'data']
+CaptureResult = namedtuple("CaptureResult", CAPTURE_RESULT_FIELDS)
+CaptureResult.__new__.__defaults__ = (0, 0, 0, (),)
+
+CAPTURE_RESULT_COUNTS = [1, 1, 1, 400]
+def pack_capture_result(rec):
+    flat = []
+    for v, c in zip(rec, CAPTURE_RESULT_COUNTS):
+        flat.extend(v) if c > 1 else flat.append(v)
+    return struct.pack(CAPTURE_RESULT_FMT, *flat)
+
+def unpack_capture_result(buf, offset=0):
+    flat = struct.unpack_from(CAPTURE_RESULT_FMT, buf, offset)
+    vals = []; pos = 0
+    for c in CAPTURE_RESULT_COUNTS:
+        if c > 1: vals.append(flat[pos:pos + c]); pos += c
+        else: vals.append(flat[pos]); pos += 1
+    return CaptureResult(*vals)
