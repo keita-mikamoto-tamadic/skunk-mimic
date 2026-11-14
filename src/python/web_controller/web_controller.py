@@ -94,8 +94,9 @@ def with_axis_limits(rec, ax):
             accel_limit=rec.accel_limit or ax.accel_limit,
         )
     if rec.motor_state == MOTOR_SET_POSITION:
-        # ゼロ点: config の reset_position を注入 (RCM L162-163 と同じ)
-        return rec._replace(ref_val=ax.reset_position)
+        # ゼロ点: config のストッパー角 (reset_at で選んだ mech_lim_max/min) を注入
+        # (RCM の OFF + position reset と同じ)
+        return rec._replace(ref_val=ax.reset_limit)
     return rec
 
 # HTTP スレッド → node ループへ渡す送信キュー。要素 = (axis指定, AxisRef, 説明文字列)
@@ -120,10 +121,10 @@ def build_ref(typ, p):
         return AxisRef(motor_state=MOTOR_OFF), "SERVO OFF"
     if typ == "reset":
         # ゼロ点セット (robot_control_manager の INIT_POSITION_RESET と同じ):
-        # 現在の物理姿勢を config の reset_position と定義する。ref_val は
-        # UI からではなく apply 時に per-axis reset_position を注入する。
+        # 現在の物理姿勢を config のストッパー角 (reset_at が指す mech_lim_max /
+        # mech_lim_min) と定義する。ref_val は UI からではなく apply 時に軸ごとに注入する。
         # モータは無通電のまま (moteus: OutputExact)。OFF 状態で使うこと。
-        return AxisRef(motor_state=MOTOR_SET_POSITION), "ZERO SET (reset_position)"
+        return AxisRef(motor_state=MOTOR_SET_POSITION), "ZERO SET (mech_lim)"
     if typ == "v":    # 電圧: ref_val=volt_d, ref_val_1=volt_q, ref_val_2=vir_ang_freq
         d, q, fr = n("volt_d"), n("volt_q"), n("vir_ang_freq")
         return (AxisRef(motor_state=MOTOR_VOLTAGE, ref_val=d, ref_val_1=q, ref_val_2=fr,
@@ -196,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length) or b"{}")
             if body.get("type") == "reset" and AXES is None:
-                raise ValueError("reset requires ROBOT_CONFIG (reset_position)")
+                raise ValueError("reset requires ROBOT_CONFIG (mech_lim_max / mech_lim_min)")
             axis = parse_axis(body)
             rec, desc = build_ref(body.get("type"), body.get("params", {}))
             axis_label = "ALL" if axis == "all" else f"[{axis}] {AXIS_NAMES[axis]}"

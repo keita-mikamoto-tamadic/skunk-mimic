@@ -13,7 +13,8 @@
       "comm_ch": 0,
       "motdir": 1,
       "initial_position": 0.0,
-      "reset_position": 0.0,
+      "mech_lim_max": 0.0,
+      "mech_lim_min": 0.0,
       "velocity_limit": 18.0,
       "accel_limit": 50.0,
       "torque_limit": 2.0

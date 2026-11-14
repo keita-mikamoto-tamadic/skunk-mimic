@@ -15,10 +15,17 @@ class AxisConfig:
     comm_ch: int  # index into RobotConfig.comm_ch (default: 0)
     motdir: int
     initial_position: float
-    reset_position: float
+    mech_lim_max: float  # mechanical range upper limit [rad] (stopper angle)
+    mech_lim_min: float  # mechanical range lower limit [rad]
+    reset_at: str  # stopper the zero-set pushes against: "max" | "min" (default "min")
     velocity_limit: float
     accel_limit: float
     torque_limit: float
+
+    @property
+    def reset_limit(self) -> float:
+        """Angle injected by the zero-set (SET_POSITION): the stopper pushed against."""
+        return self.mech_lim_max if self.reset_at == "max" else self.mech_lim_min
 
 
 @dataclass
@@ -55,6 +62,10 @@ def parse(json_str: str) -> RobotConfig:
 
     axes = []
     for ax in data["axes"]:
+        reset_at = ax.get("reset_at", "min")
+        if reset_at not in ("max", "min"):
+            raise ValueError(f"robot_config: axis '{ax['name']}' reset_at must be "
+                             f"\"max\" or \"min\": {reset_at}")
         axes.append(AxisConfig(
             index=ax["index"],
             name=ax["name"],
@@ -62,7 +73,9 @@ def parse(json_str: str) -> RobotConfig:
             comm_ch=ax.get("comm_ch", 0),
             motdir=ax["motdir"],
             initial_position=ax["initial_position"],
-            reset_position=ax["reset_position"],
+            mech_lim_max=ax["mech_lim_max"],
+            mech_lim_min=ax["mech_lim_min"],
+            reset_at=reset_at,
             velocity_limit=_parse_double(ax["velocity_limit"]),
             accel_limit=_parse_double(ax["accel_limit"]),
             torque_limit=ax["torque_limit"]

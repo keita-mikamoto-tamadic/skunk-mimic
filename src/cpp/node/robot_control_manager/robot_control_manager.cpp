@@ -161,7 +161,7 @@ void RobotControlManager::RobotController() {
             if (position_reset_pending_) {
                 for (size_t i = 0; i < axes.size(); i++) {
                     commands_[i].motor_state = MotorState::SET_POSITION;
-                    commands_[i].ref_val = axes[i].reset_position;
+                    commands_[i].ref_val = axes[i].ResetLimit();
                 }
                 position_reset_pending_ = false;
             }

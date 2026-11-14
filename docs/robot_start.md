@@ -93,8 +93,9 @@ ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
 
 1. **基準姿勢セット** (電源投入毎に必要 — エンコーダリセットは揮発性):
    脚をストッパーに押し当てた姿勢にする → 状態が OFF であることを確認 →
-   「基準姿勢セット」→ web_monitor で position が reset_position
-   (hip -0.1309 / knee -2.3736 / wheel 0.0 rad) になることを確認
+   「基準姿勢セット」→ web_monitor で position が config のストッパー角
+   (`reset_at` が指す `mech_lim_max` / `mech_lim_min`。v2_5: hip 1.5708 = max 側 /
+   knee -2.3736 = min 側 / wheel 0.0 rad) になることを確認
 2. **サーボON** (OFF → STOP: 現在位置保持でサーボが入る)
 3. **READY** (STOP → READY: interpolation_time [3s] かけて initial_position へ補間移動。
    進捗バーが完了するまで RUN は無効)

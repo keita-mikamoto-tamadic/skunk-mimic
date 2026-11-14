@@ -11,10 +11,15 @@ struct AxisConfig {
   int comm_ch;              // RobotConfig::comm_ch のインデックス (default: 0)
   int motdir;
   double initial_position;
-  double reset_position;
+  double mech_lim_max;      // 機械的可動範囲の上限 [rad] (ストッパー角)
+  double mech_lim_min;      // 機械的可動範囲の下限 [rad]
+  bool reset_at_max;        // ゼロ点セットで押し当てる側 ("reset_at": "max" | "min", default "min")
   double velocity_limit;
   double accel_limit;
   double torque_limit;
+
+  // ゼロ点セット (SET_POSITION) で注入する角度 = 押し当てる側のストッパー角
+  double ResetLimit() const { return reset_at_max ? mech_lim_max : mech_lim_min; }
 };
 
 struct RobotConfig {

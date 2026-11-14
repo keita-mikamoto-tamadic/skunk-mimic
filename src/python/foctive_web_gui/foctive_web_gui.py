@@ -282,7 +282,9 @@ def config_json():
         "protocol": CFG.protocol,
         "control": CONTROL_ENABLED,
         "enable": ENABLE_OUTPUT,
-        "axes": [{"name": ax.name, "device_id": ax.device_id} for ax in AXES],
+        "axes": [{"name": ax.name, "device_id": ax.device_id,
+                  "mech_lim_max": ax.mech_lim_max, "mech_lim_min": ax.mech_lim_min}
+                 for ax in AXES],
         "params": params,
     }
 

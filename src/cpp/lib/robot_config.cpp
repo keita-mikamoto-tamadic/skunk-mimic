@@ -68,7 +68,16 @@ RobotConfig Parse(const std::string& json_str) {
     a.comm_ch = ax.value("comm_ch", 0);
     a.motdir = ax.at("motdir").get<int>();
     a.initial_position = ax.at("initial_position").get<double>();
-    a.reset_position = ax.at("reset_position").get<double>();
+    a.mech_lim_max = ax.at("mech_lim_max").get<double>();
+    a.mech_lim_min = ax.at("mech_lim_min").get<double>();
+    {
+      const auto reset_at = ax.value("reset_at", "min");
+      if (reset_at != "max" && reset_at != "min") {
+        throw std::runtime_error("robot_config: axis '" + a.name +
+                                 "' reset_at must be \"max\" or \"min\": " + reset_at);
+      }
+      a.reset_at_max = (reset_at == "max");
+    }
     a.velocity_limit = ParseDouble(ax.at("velocity_limit"));
     a.accel_limit = ParseDouble(ax.at("accel_limit"));
     a.torque_limit = ax.at("torque_limit").get<double>();

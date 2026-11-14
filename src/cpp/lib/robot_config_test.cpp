@@ -19,11 +19,11 @@ std::string TwoChannelJson(const std::string& comm_ch,
       "axes": [
         {"index": 0, "name": "a0", "device_id": )" + std::to_string(ax0_id) +
         R"(, "comm_ch": )" + std::to_string(ax0_ch) + R"(, "motdir": 1,
-         "initial_position": 0.0, "reset_position": 0.0,
+         "initial_position": 0.0, "mech_lim_max": 0.0, "mech_lim_min": 0.0,
          "velocity_limit": 1.0, "accel_limit": 1.0, "torque_limit": 1.0},
         {"index": 1, "name": "a1", "device_id": )" + std::to_string(ax1_id) +
         R"(, "comm_ch": )" + std::to_string(ax1_ch) + R"(, "motdir": 1,
-         "initial_position": 0.0, "reset_position": 0.0,
+         "initial_position": 0.0, "mech_lim_max": 0.0, "mech_lim_min": 0.0,
          "velocity_limit": 1.0, "accel_limit": 1.0, "torque_limit": 1.0}
       ]
     })";
@@ -64,7 +64,12 @@ int main() {
     assert(a0.device_id == 50);
     assert(a0.motdir == 1);
     assert(a0.initial_position == 1.2);
-    assert(a0.reset_position == -0.130899);
+    assert(a0.mech_lim_min == -0.130899);
+    assert(a0.mech_lim_max == 1.6);
+    assert(!a0.reset_at_max);
+    assert(a0.ResetLimit() == -0.130899);
+    // 軸1: knee は min 側ストッパー
+    assert(config.axes[1].ResetLimit() == -2.373644);
     assert(a0.velocity_limit == 100.0);
     assert(a0.accel_limit == 20.0);
     assert(a0.torque_limit == 15.0);
@@ -87,7 +92,8 @@ int main() {
                   << "  dev=" << ax.device_id
                   << "  motdir=" << ax.motdir
                   << "  init=" << ax.initial_position
-                  << "  reset=" << ax.reset_position
+                  << "  mech=[" << ax.mech_lim_min << ", " << ax.mech_lim_max << "]"
+                  << "  reset=" << ax.ResetLimit()
                   << "  vlim=" << ax.velocity_limit
                   << "  alim=" << ax.accel_limit
                   << "  tlim=" << ax.torque_limit << "\n";

@@ -16,7 +16,8 @@
       "comm_ch": 0,
       "motdir": 1,
       "initial_position": -0.051,
-      "reset_position": 0.0,
+      "mech_lim_max": 1.745329,
+      "mech_lim_min": -2.356194,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
       "torque_limit": 5.0
@@ -28,7 +29,8 @@
       "comm_ch": 0,
       "motdir": 1,
       "initial_position": 0.0,
-      "reset_position": 0.0,
+      "mech_lim_max": 0.349066,
+      "mech_lim_min": -1.919862,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
       "torque_limit": 5.0
@@ -40,7 +42,8 @@
       "comm_ch": 0,
       "motdir": 1,
       "initial_position": 0.0,
-      "reset_position": 0.0,
+      "mech_lim_max": 2.705260,
+      "mech_lim_min": -2.705260,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
       "torque_limit": 5.0
@@ -52,7 +55,8 @@
       "comm_ch": 0,
       "motdir": 1,
       "initial_position": -1.182,
-      "reset_position": 0.0,
+      "mech_lim_max": 0.610865,
+      "mech_lim_min": -2.530727,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
       "torque_limit": 5.0

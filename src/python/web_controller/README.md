@@ -34,7 +34,7 @@ dora start dora_dataflow/dataflow_mimic_web_control.yaml
 - **■ SERVO OFF** (赤) … いつでも全軸停止。最上部に常駐。
 - 対象軸セレクタ (`[i] 軸名` / 全軸)。送信は常に全軸分の dense array で、選択軸のスロットだけ更新。
 - 速度 VELOCITY / 位置 POSITION (moteus / FOCTIVE 共通)
-- 基準姿勢セット (moteus のみ。config の reset_position をセット)
+- 基準姿勢セット (moteus のみ。config のストッパー角 = `reset_at` が指す `mech_lim_max` / `mech_lim_min` をセット)
 - 電圧 / 電流 / インピーダンス / カスケードPID (FOCTIVE のみ。moteus では非表示)
 
 各行の Send で送信 (自動送信なし)。

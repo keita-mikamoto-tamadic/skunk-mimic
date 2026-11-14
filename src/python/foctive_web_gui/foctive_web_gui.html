@@ -204,6 +204,12 @@
       <label>pos [rad]<input id="setpos-v" type="number" step="0.1" value="0"></label>
       <button id="setpos">設定</button>
     </div>
+    <p class="note" style="display:block">ストッパーに押し当てた姿勢で、config の機械リミット
+      (mech_lim_max / mech_lim_min) をそのままセットする:</p>
+    <div class="row">
+      <button id="setpos-max">max にセット</button>
+      <button id="setpos-min">min にセット</button>
+    </div>
   </fieldset>
 </div>
 
@@ -357,6 +363,27 @@ $("setpos").onclick = async () => {
   const j = await settings("setpos", { value: v });
   if (j.ok) log(`現在位置 → ${v} (offset=${j.offset.toFixed(4)})`, "ok");
 };
+// config の機械リミットでセット (ストッパー押し当て用)。ボタン表記は選択軸に追従
+const deg = r => (r * 180 / Math.PI).toFixed(1);
+function renderLimButtons(){
+  const ax = prmAxis() === "all" ? null : CFG.axes[prmAxis()];
+  for (const side of ["max", "min"]) {
+    const v = ax ? ax[`mech_lim_${side}`] : null;
+    $(`setpos-${side}`).textContent = v === null ? `${side} にセット`
+      : `${side} にセット (${v} rad = ${deg(v)}°)`;
+    $(`setpos-${side}`).disabled = v === null;
+  }
+}
+async function setposLimit(side){
+  if (prmAxis() === "all") return;
+  const ax = CFG.axes[prmAxis()], v = ax[`mech_lim_${side}`];
+  if (!confirm(`軸 ${prmAxis()} (${ax.name}) を ${side} 側ストッパーに押し当てていますか？\n`
+             + `現在位置を mech_lim_${side} = ${v} rad (${deg(v)}°) にセットします。`)) return;
+  const j = await settings("setpos", { value: v });
+  if (j.ok) log(`現在位置 → mech_lim_${side} ${v} rad (offset=${j.offset.toFixed(4)})`, "ok");
+}
+$("setpos-max").onclick = () => setposLimit("max");
+$("setpos-min").onclick = () => setposLimit("min");
 
 // ---- タブ --------------------------------------------------------------
 // ---- 電流ステップ (RAM キャプチャ) ----------------------------------------
@@ -508,7 +535,8 @@ setInterval(() => {
   CFG.axes.forEach((ax, i) => $("axis").add(new Option(`[${i}] ${ax.name} (dev ${ax.device_id})`, i)));
   if (CFG.axes.length > 1) $("axis").add(new Option("全軸 (all) ※操作のみ", "all"));
   // パラメータ表は選択軸のもの。軸を変えたら前の軸の値を残さない (誤書き込み防止)
-  $("axis").onchange = () => { current = {}; renderParams(); };
+  $("axis").onchange = () => { current = {}; renderParams(); renderLimButtons(); };
+  renderLimButtons();
   if (!CFG.control) {   // ロボット構成: 操作は RCM が持つ
     $("tab-ctl-btn").style.display = "none";
     $("tab-cap-btn").style.display = "none";   // capture_request は操作構成でだけ DCM に配線
