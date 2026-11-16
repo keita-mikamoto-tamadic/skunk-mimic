@@ -57,8 +57,19 @@ nodes:
       - drive_command
       - home_command
 
-  # 箱位置の RealSense 推定 (シムの isaac_sim/box_pose と同じ受け口)。カメラ/ライブラリが
-  # 無くても valid=0 を送って動き続ける (start barrier・dataflow を塞がない)
+  # RealSense の画像を配る汎用カメラノード (image: bgr8 + 内部パラメータ。形式は lib/image_msg.py)。
+  # カメラが無くても止まらず、繋がるまで何も送らない。REALSENSE_DEPTH=1 で depth も出る
+  - id: realsense_camera
+    path: ../src/python/run_node.bash
+    args: realsense_camera/realsense_camera.py
+    inputs:
+      tick: dora/timer/millis/20
+    outputs:
+      - image
+      - depth
+
+  # 箱位置の推定 (シムの isaac_sim/box_pose と同じ受け口)。画像が来ない・未キャリブでも
+  # valid=0 を送って動き続ける (start barrier・dataflow を塞がない)
   - id: realsense_box
     path: ../src/python/run_node.bash
     args: realsense_box/realsense_box.py
@@ -66,5 +77,8 @@ nodes:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
       tick: dora/timer/millis/33
+      image:
+        source: realsense_camera/image
+        queue_size: 1
     outputs:
       - box_pose

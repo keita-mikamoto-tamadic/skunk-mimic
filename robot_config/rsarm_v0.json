@@ -8,6 +8,11 @@
   "axis_count": 4,
   "interpolation_time": 3.0,
   "model_urdf": "robot_file/rsarm_v0/rsarm.urdf",
+  "realsense": {
+    "cube_config": "robot_file/target_cube/config.json",
+    "calib_points": "robot_file/table_coordinate.csv",
+    "extrinsic": "robot_file/rsarm_v0/camera_extrinsic.json"
+  },
   "axes": [
     {
       "index": 0,

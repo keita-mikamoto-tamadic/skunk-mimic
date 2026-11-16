@@ -1,0 +1,48 @@
+# RealSense のキャリブ / 確認 — カメラ画像を Rerun で見ながら行う。ロボットは動かさない (DCM 無し)。
+#
+#   realsense_camera ──image──▶ realsense_calib ──debug_image──▶ rerun_viewer
+#                               (dynamic: 端末)  └─box_pose ───▶ rerun_viewer
+#
+# 手順:
+#   dora up
+#   dora start dora_dataflow/dataflow_realsense_calib.yaml
+#   # 別の端末で (これが繋がるまで dataflow は開始待ちになる):
+#   cd src/python && .venv/bin/python realsense_box/calibrate_node.py            # キャリブ → 確認
+#   cd src/python && .venv/bin/python realsense_box/calibrate_node.py --check    # 保存済みの値で確認だけ
+#
+# Rerun のビューアはこのマシンの画面に開く。画面の無いマシンでは rerun_viewer の env に
+# RERUN_MODE: serve を足し、ログに出る URL をブラウザで開く。
+# カメラを使う他の dataflow (dataflow_rsarm*.yaml) とは同時に動かせない。
+
+nodes:
+  - id: realsense_camera
+    path: ../src/python/run_node.bash
+    args: realsense_camera/realsense_camera.py
+    inputs:
+      tick: dora/timer/millis/20
+    outputs:
+      - image
+      - depth
+
+  # 端末から手で起動する (Enter で撮影)。検出を重ね描きした画像と、キャリブ後の箱位置を出す
+  - id: realsense_calib
+    path: dynamic
+    inputs:
+      tick: dora/timer/millis/100     # 画像が来なくても端末の入力を拾うため
+      image:
+        source: realsense_camera/image
+        queue_size: 1
+    outputs:
+      - debug_image
+      - box_pose
+
+  - id: rerun_viewer
+    path: ../src/python/run_node.bash
+    args: rerun_viewer/rerun_viewer.py
+    env:
+      RERUN_JPEG: "85"                # 無圧縮の 1280x720 はビューアのメモリを毎秒 40 MB 使う
+    inputs:
+      image:
+        source: realsense_calib/debug_image
+        queue_size: 1
+      box_pose: realsense_calib/box_pose
