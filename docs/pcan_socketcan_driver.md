@@ -115,20 +115,23 @@ bash scripts/pcan_setup.bash all down         # PEAK 全ch を DOWN (テスト�
 moteus ツールは UP な socketcan チャンネルを全て自動検出するため、テストで上げた
 チャンネルを放置すると意図しないバスまで見え続ける。それを防ぐための挙動。
 
-ビットレートは moteus 実績値 `1Mbps 名目 / 5Mbps データ` に合わせている。
-起動後の確認（`can1` が `state ERROR-ACTIVE` = 健全、`<FD>` 表示、`mtu 72`）:
+ビットレートは `1Mbps 名目 / 5Mbps データ`。sample-point は FOCTIVE ファーム
+(STM32G4 FDCAN @170MHz: presc 5/1, tseg1 26, tseg2 7, sjw 7 → 名目・データとも SP 0.794)
+に合わせている。起動後の確認（`state ERROR-ACTIVE` = 健全、`<FD>` 表示、`mtu 72`）:
 
 ```
 can <FD> state ERROR-ACTIVE (berr-counter tx 0 rx 0) restart-ms 100
   bitrate 1000000 sample-point 0.800
-  dbitrate 5000000 dsample-point 0.750
+  dbitrate 5000000 dsample-point 0.812
   clock 80000000
 ```
 
-> メモ: PEAK PCIe-FD のクロックは **80MHz**。名目は sample-point 0.8 を正確に取れるが、
-> データ 5Mbps の `dsample-point` はドライバが 0.750 を自動選択する（mttcan の 50MHz では
-> 0.8 が必要だったのに対しクロックが違うため）。moteus/相手ノードと BUS-OFF する場合のみ
-> `scripts/pcan_setup.bash` の timing を調整する。
+> メモ: PEAK PCIe-FD のクロックは **80MHz**。名目は 80tq/bit なので sample-point 0.8 を
+> 正確に取れる。データ 5Mbps は 16tq/bit しかなく 0.750 か 0.8125 の二択で、カーネルは
+> 「要求値以下で最も近い SP」を選ぶため `dsample-point 0.8` 指定だと 0.750 になる。
+> そのため `0.82` を指定して 0.8125 を得ている。SJW も FOCTIVE (0.21 bit) に寄せて
+> `sjw 16` / `dsjw 3`。旧設定 `sample-point 0.65` (mttcan 時代の流用) は FOCTIVE と
+> 名目 SP が 0.14 ずれており、BUS-OFF の原因候補だった。
 
 疎通確認:
 

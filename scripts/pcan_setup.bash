@@ -18,9 +18,14 @@
 #   bash scripts/pcan_setup.bash can0 can1 down   # DOWN するだけ
 #   bash scripts/pcan_setup.bash all down         # PEAK 全ch を DOWN (テスト後の一括掃除)
 #
-# ビットレートは moteus 実績値 (1Mbps 名目 / 5Mbps データ) に合わせている。
-# PEAK PCIe-FD のクロックは 80MHz で sample-point 0.8 を正確に取れる
-# (mttcan の 50MHz と違い 0.666 も可能だが、moteus 検証済みの 0.8 に揃える)。
+# ビットタイミングは FOCTIVE ファーム (STM32G4 FDCAN @170MHz) に合わせている:
+#   名目 1Mbps: presc 5, tseg1 26, tseg2 7, sjw 7 → sample-point 0.794, SJW 0.21 bit
+#   データ 5Mbps: presc 1, tseg1 26, tseg2 7, sjw 7 → sample-point 0.794, SJW 0.21 bit
+# PEAK PCIe-FD は 80MHz クロック:
+#   名目: 80tq/bit → sample-point 0.8, sjw 16 (=0.2 bit)
+#   データ: 16tq/bit しか取れず 0.75 か 0.8125 の二択。カーネルは「要求値以下で最も近い」
+#   を選ぶので 0.8 指定だと 0.75 に落ちる → 0.82 を指定して 0.8125 を得る。dsjw 3 (≈0.19 bit)。
+# (旧設定 sample-point 0.65 は mttcan 時代の流用で、FOCTIVE と名目 SP が 0.14 ずれていた)
 
 set -euo pipefail
 
@@ -89,10 +94,10 @@ for IFACE in "${IFACES[@]}"; do
   # 2. インターフェースをダウン (未設定でも無視)
   sudo ip link set "$IFACE" down 2>/dev/null || true
 
-  # 3. CAN-FD 再設定 (moteus: 1M/5M, sample-point 0.8)
+  # 3. CAN-FD 再設定 (1M/5M, sample-point 0.8 / 0.8125。根拠はヘッダコメント)
   sudo ip link set "$IFACE" type can \
-    bitrate 1000000 dbitrate 5000000 \
-    sample-point 0.65 dsample-point 0.8 \
+    bitrate 1000000 sample-point 0.8 sjw 16 \
+    dbitrate 5000000 dsample-point 0.82 dsjw 3 \
     restart-ms 100 fd on
 
   # 4. txqueuelen
