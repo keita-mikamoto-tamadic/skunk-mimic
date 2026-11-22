@@ -22,6 +22,7 @@
 </head>
 <body>
 <h1>RSARM テレオペ (dora)</h1>
+<button id="b_off" onclick="servoOff()" style="width:100%;padding:.8rem;margin-bottom:.6rem;font-size:1.1rem;font-weight:700;color:#fff;background:#a11;border:1px solid #d33;border-radius:8px;cursor:pointer">■ 全軸サーボOFF (緊急 / Esc)</button>
 <div id="rec">
   <button id="b_start" onclick="post('/start')">● スタート</button>
   <button id="b_goal"  onclick="post('/goal')" disabled>■ ゴール (保存)</button>
@@ -37,6 +38,14 @@
 </div>
 <script>
 function post(p) { fetch(p, { method: "POST" }).catch(() => {}); }
+// 緊急サーボ OFF: 状態機械の操作パネル (foctive_robot_gui、別ポート) へ直接送る。
+// 別オリジンなので no-cors (応答は読めないが送信はされる。あちらは本文の JSON だけ見る)
+function servoOff() {
+  held.clear();
+  fetch(`http://${location.hostname}:__ROBOT_GUI_PORT__/cmd`,
+        { method: "POST", mode: "no-cors", body: JSON.stringify({ cmd: "servo_off" }) }).catch(() => {});
+}
+addEventListener("keydown", e => { if (e.key === "Escape") servoOff(); });
 
 const cv = document.getElementById("plot"), cx = cv.getContext("2d");
 let trail = [];

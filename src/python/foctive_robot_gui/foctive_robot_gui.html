@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>foctive robot gui</title>
+<!--
+  FOCTIVE ロボット操作 GUI。foctive_robot_gui.py (同一オリジン) に POST で操作を送り、
+  GET /status (10Hz ポーリング) の状態だけを描画する (自前で遷移を推測しない)。
+  状態機械と補間軌道は rsarm_controller が持つ (このページもノードも指令値は作らない)。
+  ボタンの有効/無効は rsarm_controller の遷移ガードをミラー:
+    サーボON: OFF のみ / READY STEP1: STOP のみ / READY STEP2: STEP1 完了のみ /
+    RUN: STEP2 完了のみ / STOP: OFF 以外 /
+    サーボOFF: 常時 (Esc キーでも可)
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 1.2rem; background:#0f1115; color:#e6e6e6; max-width:980px; }
+  h1 { font-size: 1.05rem; margin:0 0 .8rem; }
+  .off { width:100%; padding:1rem; font-size:1.2rem; font-weight:700; color:#fff;
+         background:#a11; border:1px solid #d33; border-radius:8px; cursor:pointer; margin-bottom:1rem; }
+  .off:active { background:#c22; }
+  #state { font-size:1.6rem; font-weight:700; text-align:center; padding:.6rem;
+           border-radius:8px; background:#222732; margin-bottom:.9rem; letter-spacing:.15em; }
+  #state.OFF   { background:#333;    color:#aaa; }
+  #state.STOP  { background:#4a3a1d; color:#fc6; }
+  #state.READY { background:#1d3a4a; color:#6cf; }
+  #state.RUN   { background:#1d4a36; color:#9f9; }
+  .grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:.6rem; margin-bottom:.9rem; }
+  button { font: inherit; }
+  button.cmd { padding:.9rem; font-size:1rem; font-weight:600; border-radius:8px; cursor:pointer;
+               background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a; }
+  button.cmd:not(:disabled):active { background:#2c6; color:#022; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  #progress-wrap { height:10px; background:#222732; border-radius:5px; margin:.2rem 0 .9rem; overflow:hidden; }
+  #progress { height:100%; width:0%; background:#6cf; transition:width .1s linear; }
+  .bar { display:flex; gap:.7rem; align-items:center; font-size:.85rem; flex-wrap:wrap; margin-bottom:.8rem; }
+  .pill { padding:.22rem .55rem; border-radius:5px; background:#4a1d1d; color:#f99; }
+  .pill.ok { background:#1d4a36; color:#9f9; }
+  #err { color:#f99; min-height:1.2em; margin-bottom:.6rem; }
+  .note { color:#889; font-size:.78rem; margin:.2rem 0 .6rem; }
+  fieldset { border:1px solid #2a2f3a; border-radius:8px; margin:0 0 .9rem; padding:.6rem .8rem; }
+  legend { color:#9aa; font-size:.85rem; }
+  .mode label { margin-right:1.2rem; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:.85rem; }
+  th { color:#9aa; font-weight:600; font-size:.75rem; text-align:right; padding:.2rem .35rem; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  td { text-align:right; padding:.2rem .35rem; border-top:1px solid #1f232c; white-space:nowrap; }
+  td.hl { color:#6cf; }
+  td.bad { color:#f99; }
+  input[type=number] { width:4.6rem; background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
+                       border-radius:4px; padding:.15rem .25rem; font: inherit; text-align:right; }
+  button.sm { padding:.15rem .5rem; background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
+              border-radius:4px; cursor:pointer; }
+  .dbg { display:none; }
+  body.debug .dbg { display:table-cell; }
+  .sinc { display:none; }
+  body.sin .sinc { display:table-cell; }
+  td.on { color:#9f9; }
+</style>
+</head>
+<body>
+<h1 id="title">foctive robot gui</h1>
+
+<button class="off" id="servo_off">■ 全軸サーボOFF (緊急 / Esc)</button>
+
+<div id="state">----</div>
+<div id="progress-wrap"><div id="progress"></div></div>
+
+<div class="grid">
+  <button class="cmd" id="servo_on">サーボON</button>
+  <button class="cmd" id="ready1">READY STEP1<br><small>scale 0.3/0.1 で初期姿勢へ</small></button>
+  <button class="cmd" id="ready2">READY STEP2<br><small>kp/kd scale → 既定値</small></button>
+  <button class="cmd" id="run">RUN</button>
+  <button class="cmd" id="stop">STOP (現在位置で保持)</button>
+</div>
+
+<div class="bar">
+  <span class="pill" id="link-status">motor_status</span>
+  <span class="pill" id="link-rsarm">rsarm_controller</span>
+  <span>last: <b id="last">-</b></span>
+</div>
+<div id="err"></div>
+
+<fieldset class="mode">
+  <legend>RUN モード (RUN 以外で切替)</legend>
+  <label><input type="radio" name="mode" value="run"> run (XR / キー テレオペ)</label>
+  <label><input type="radio" name="mode" value="debug"> debug (各軸の目標へ最小ジャーク軌道)</label>
+  <label><input type="radio" name="mode" value="sin"> debug-sin (各軸のサイン波テストモーション)</label>
+</fieldset>
+
+<fieldset>
+  <legend>重力補償 (FF トルク = 指令位置でのモデルの重力トルク × 倍率)</legend>
+  <label>倍率 <input type="number" id="grav" step="0.01" min="0" max="2" value="0.00"></label>
+  <button class="sm" id="grav-set">設定</button>
+  <span class="note">0 = 補償なし、1 = URDF の質量どおり。起動時の値は robot_config の grav_scale。0.01 刻み、負は不可。全軸共通・全状態で有効</span>
+</fieldset>
+
+<p class="note" id="ready-note"></p>
+
+<table>
+  <thead>
+    <tr>
+      <th>軸</th><th>実測 [rad]</th><th>[deg]</th><th>vel</th><th>torq</th><th>fault</th>
+      <th>指令 [rad]</th><th>重力 ff [Nm]</th><th>kp/kd scale (送信)</th>
+      <th>kp scale</th><th>kd scale</th>
+      <th class="dbg">目標 pos [rad]</th><th class="dbg">所要 [s]</th><th class="dbg">torq ff [Nm]</th><th class="dbg"></th>
+      <th class="sinc">反対側の端 [rad]</th><th class="sinc">周期 [s]</th><th class="sinc">再生</th><th class="sinc"></th>
+    </tr>
+  </thead>
+  <tbody id="axes"></tbody>
+  <tfoot>
+    <tr>
+      <td>全軸</td><td colspan="8"></td>
+      <td><input type="number" id="kp-all" step="0.1" min="0" max="2" value="1.0"></td>
+      <td><input type="number" id="kd-all" step="0.1" min="0" max="2" value="0.5">
+          <button class="sm" id="gain-all">一括</button></td>
+      <td class="dbg"></td>
+      <td class="dbg"><input type="number" id="time-all" step="0.5" min="0.2" value="3.0"></td>
+      <td class="dbg"></td>
+      <td class="dbg"><button class="sm" id="dbg-init">初期姿勢へ</button></td>
+      <td class="sinc" colspan="3"></td>
+      <td class="sinc"><button class="sm" id="sin-stop-all">全軸停止</button></td>
+    </tr>
+  </tfoot>
+</table>
+<p class="note">kp/kd scale は 0.1 刻み (0〜2)。READY 完了後・STOP・RUN で変更でき、READY STEP1 開始で既定値 (robot_config の軸ごとの kp_scale / kd_scale) に戻る。
+  debug の軌道は rsarm_controller が 3 ms 刻みで作る最小ジャーク (5 次多項式)。移動中に目標を変えても
+  速度・加速度を引き継いで再計画する。目標位置は機械リミット内にクランプし、ピーク速度が
+  RSARM_DEBUG_MAX_VEL (既定 1.0 rad/s) を超える所要時間は自動で延長する。<br>
+  debug-sin は「開始を押した時の指令位置」と「反対側の端」の間を、指定の周期で往復し続ける
+  (p = p0 + 幅/2·(1 − cos 2πt/T)、開始時の速度 0)。停止で開始位置へ最小ジャークで戻る。
+  端は機械リミット内にクランプし、ピーク速度 π·|幅|/T が上限を超える周期は自動で延長する。
+  kp/kd scale は再生中も変更できる。</p>
+
+<script>
+const $ = id => document.getElementById(id);
+let S = null, built = false, gravDirty = false;
+const dirty = new Set();   // 編集中 (未送信) の debug 入力欄 id
+
+function setErr(msg) { $("err").textContent = msg || ""; }
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify(body) });
+    const j = await r.json();
+    setErr(j.ok ? "" : j.error);
+    return j;
+  } catch (e) { setErr(String(e)); return { ok: false }; }
+}
+
+const cmd = name => post("/cmd", { cmd: name });
+for (const id of ["servo_off", "servo_on", "ready1", "ready2", "run", "stop"]) $(id).onclick = () => cmd(id);
+document.addEventListener("keydown", e => { if (e.key === "Escape") cmd("servo_off"); });
+for (const r of document.querySelectorAll("input[name=mode]"))
+  r.onchange = async () => { await post("/mode", { mode: r.value }); poll(); };
+
+const fx = (v, d = 3) => v === null || v === undefined ? "--" : v.toFixed(d);
+const deg = v => v === null || v === undefined ? "--" : (v * 180 / Math.PI).toFixed(1);
+const num = id => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+
+function buildTable() {
+  const tb = $("axes");
+  tb.innerHTML = "";
+  S.axes.forEach((a, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td title="lim ${a.lim_min.toFixed(3)} .. ${a.lim_max.toFixed(3)} / init ${a.initial.toFixed(3)}">${i}: ${a.name}</td>
+      <td class="hl" id="pos${i}"></td><td id="deg${i}"></td><td id="vel${i}"></td>
+      <td id="trq${i}"></td><td id="flt${i}"></td><td id="cmd${i}"></td><td id="grv${i}"></td><td id="ckp${i}"></td>
+      <td><input type="number" id="kp${i}" step="0.1" min="0" max="2"></td>
+      <td><input type="number" id="kd${i}" step="0.1" min="0" max="2"></td>
+      <td class="dbg"><input type="number" id="dp${i}" step="0.05" min="${a.lim_min}" max="${a.lim_max}"></td>
+      <td class="dbg"><input type="number" id="dv${i}" step="0.5" min="0.2" value="3.0"></td>
+      <td class="dbg"><input type="number" id="dt${i}" step="0.1" value="0"></td>
+      <td class="dbg"><button class="sm" id="ds${i}">送信</button></td>
+      <td class="sinc"><input type="number" id="se${i}" step="0.05" min="${a.lim_min}" max="${a.lim_max}"></td>
+      <td class="sinc"><input type="number" id="sp${i}" step="0.5" min="0.2" value="3.0"></td>
+      <td class="sinc" id="sa${i}"></td>
+      <td class="sinc"><button class="sm" id="ss${i}">開始</button></td>`;
+    tb.appendChild(tr);
+    for (const k of ["kp", "kd"]) {
+      const el = $(`${k}${i}`);
+      el.onchange = () => post("/gain", { axis: i, [k]: parseFloat(el.value) });
+    }
+    // 編集した (未送信の) 欄だけサーバ値で上書きしない。送信で解除
+    for (const k of ["dp", "dv", "dt"]) $(`${k}${i}`).oninput = () => dirty.add(`${k}${i}`);
+    $(`ds${i}`).onclick = async () => {
+      await post("/debug", { axis: i, pos: num(`dp${i}`), time: num(`dv${i}`), torq: num(`dt${i}`) });
+      for (const k of ["dp", "dv", "dt"]) dirty.delete(`${k}${i}`);
+    };
+    $(`se${i}`).oninput = () => dirty.add(`se${i}`);
+    $(`ss${i}`).onclick = () => S.axes[i].sin_active
+      ? post("/sin", { axis: i, on: false })
+      : post("/sin", { axis: i, on: true, pos: num(`se${i}`), period: num(`sp${i}`) });
+  });
+  built = true;
+}
+
+$("gain-all").onclick = () => post("/gain", { axis: "all", kp: num("kp-all"), kd: num("kd-all") });
+$("grav-set").onclick = async () => {
+  const v = num("grav");
+  if (v === null || v < 0) { setErr("重力補償の倍率は 0 以上の数値"); return; }
+  await post("/grav", { scale: v });
+  gravDirty = false;
+};
+$("grav").oninput = () => { gravDirty = true; };
+$("grav").onkeydown = e => { if (e.key === "Enter") $("grav-set").click(); };
+$("sin-stop-all").onclick = () => post("/sin", { axis: "all", on: false });
+$("dbg-init").onclick = () => S && S.axes.forEach((a, i) => {
+  dirty.delete(`dp${i}`);
+  post("/debug", { axis: i, pos: a.initial, time: num("time-all") });
+});
+
+function render() {
+  if (!built) buildTable();
+  $("title").textContent = `foctive robot gui — ${S.robot_name}`;
+  const st = $("state");
+  st.textContent = S.state !== "READY" ? S.state
+    : S.ready_done ? "READY ✓"
+    : `READY STEP${S.ready_stage}` + (S.ready_stage === 1 && S.step1_done ? " ✓" : "");
+  st.className = S.state;
+  $("progress").style.width = `${(S.state === "READY" ? S.ready_progress : S.state === "RUN" ? 1 : 0) * 100}%`;
+  $("ready-note").textContent =
+    `READY STEP1: kp_scale 0.3 / kd_scale 0.1 で初期姿勢へ ${S.interpolation_time}s (到達後その scale で保持)`
+    + ` → STEP2: kp/kd scale を既定値 (robot_config) へ ${S.ramp_time}s (scale は FOCTIVE パラメータ imp_kp / imp_kd に乗算)`;
+
+  $("servo_on").disabled = S.state !== "OFF" || !S.status_ok || !S.arm_ok;
+  $("ready1").disabled = S.state !== "STOP";
+  $("ready2").disabled = !(S.state === "READY" && S.ready_stage === 1 && S.step1_done);
+  $("run").disabled = !(S.state === "READY" && S.ready_done);
+  $("stop").disabled = S.state === "OFF";
+
+  $("link-status").className = "pill" + (S.status_ok ? " ok" : "");
+  $("link-rsarm").className = "pill" + (S.arm_ok ? " ok" : "");
+  $("last").textContent = S.last_cmd;
+  if (S.error) setErr(S.error);
+
+  for (const r of document.querySelectorAll("input[name=mode]")) {
+    r.checked = r.value === S.mode;
+    r.disabled = S.state === "RUN";
+  }
+  if (!gravDirty && document.activeElement !== $("grav")) $("grav").value = S.grav_scale.toFixed(2);
+  document.body.classList.toggle("debug", S.mode === "debug");
+  document.body.classList.toggle("sin", S.mode === "sin");
+
+  S.axes.forEach((a, i) => {
+    $(`pos${i}`).textContent = fx(a.pos);
+    $(`deg${i}`).textContent = deg(a.pos);
+    $(`vel${i}`).textContent = fx(a.vel, 2);
+    $(`trq${i}`).textContent = fx(a.torq, 2);
+    $(`flt${i}`).textContent = a.fault === null ? "--" : a.fault;
+    $(`flt${i}`).className = a.fault ? "bad" : "";
+    $(`cmd${i}`).textContent = S.state === "OFF" ? "--" : fx(a.cmd_pos);
+    $(`grv${i}`).textContent = S.state === "OFF" ? "--" : fx(a.grav_torq);
+    $(`ckp${i}`).textContent = S.state === "OFF" ? "--" : `${fx(a.cmd_kp, 2)} / ${fx(a.cmd_kd, 2)}`;
+    for (const k of ["kp", "kd"]) {
+      const el = $(`${k}${i}`);
+      el.disabled = !S.gain_editable;
+      if (document.activeElement !== el) el.value = a[k].toFixed(1);
+    }
+    // debug 欄は未編集ならサーバの目標に追従 (RUN 開始時は現在の指令位置 = 初期姿勢)。所要時間は入力のまま
+    const srv = { dp: a.dbg_target.toFixed(3), dt: a.dbg_torq.toFixed(2) };
+    for (const k of ["dp", "dt"]) {
+      const el = $(`${k}${i}`);
+      if (!dirty.has(`${k}${i}`) && document.activeElement !== el) el.value = srv[k];
+    }
+    $(`ds${i}`).disabled = !(S.state === "RUN" && S.mode === "debug");
+    // sin: 端の欄は未編集かつ停止中なら今の指令位置に追従 (= 幅 0。動かす幅を入れてから開始)
+    const se = $(`se${i}`);
+    if (!dirty.has(`se${i}`) && !a.sin_active && document.activeElement !== se && a.cmd_pos !== null)
+      se.value = a.cmd_pos.toFixed(3);
+    $(`sa${i}`).textContent = a.sin_active ? "再生中" : "停止";
+    $(`sa${i}`).className = "sinc" + (a.sin_active ? " on" : "");
+    $(`ss${i}`).textContent = a.sin_active ? "停止" : "開始";
+    $(`ss${i}`).disabled = !(S.state === "RUN" && S.mode === "sin");
+  });
+  $("sin-stop-all").disabled = !(S.state === "RUN" && S.mode === "sin");
+  $("gain-all").disabled = !S.gain_editable;
+  $("dbg-init").disabled = !(S.state === "RUN" && S.mode === "debug");
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/status");
+    S = await r.json();
+    render();
+  } catch (e) {
+    $("link-status").className = "pill";
+  }
+}
+setInterval(poll, 100);
+poll();
+</script>
+</body>
+</html>

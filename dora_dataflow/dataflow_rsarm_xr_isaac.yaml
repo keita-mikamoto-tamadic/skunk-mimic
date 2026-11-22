@@ -18,6 +18,8 @@ nodes:
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
+      # GUI (foctive_robot_gui) 無し: 起動時に SERVO_ON → READY STEP1/2 → RUN(run) を自動で進める
+      RSARM_AUTO_RUN: "1"
     inputs:
       motor_status: isaac_sim/motor_status
       drive_command: rsarm_web_input/drive_command

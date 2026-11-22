@@ -1,9 +1,12 @@
 # RSARM 実機 × XR (Quest クラッチテレオペ、FOCTIVE/can0)
 #
 #   xr_input ──tcp_command──▶ rsarm_controller ──motor_commands──▶ device_control_manager ⇄ can0
+#   foctive_robot_gui ──arm_command──▶ rsarm_controller (状態機械 + 補間)
+#
+# 操作は foctive_robot_gui (http://<host>:8790/) を run mode で: サーボON → READY STEP1 → READY STEP2 → RUN で XR が効く。
 #
 # dataflow_rsarm_xr_isaac.yaml のデバイス側を本物の DCM にしたもの。制御側は同一バイナリで、
-# servo on → initial_position へ interpolation_time の遷移後にテレオペ有効。
+# 初期姿勢遷移 (READY STEP1/STEP2) も rsarm_controller が行い、foctive_robot_gui の RUN (run mode) でテレオペ有効。
 # 前提は dataflow_rsarm.yaml と同じ (キャリブ・imp ゲイン・CAN UP)。
 #
 # 起動: bash scripts/xr_up.bash real (dora + cloudxr + xr_input 一括)。終了は scripts/xr_down.bash。
@@ -20,13 +23,18 @@ nodes:
       motor_status: device_control_manager/motor_status
       drive_command: rsarm_web_input/drive_command
       home_command: rsarm_web_input/home_command
+      arm_command: foctive_robot_gui/arm_command
       tcp_command: xr_input/tcp_command
     outputs:
       - motor_commands
       - tcp_state
+      - arm_status
 
   - id: device_control_manager
     path: ../src/cpp/node/device_control_manager/build/device_control_manager
+    # CAN 制御ループを CPU1 に隔離 (dora が pre_exec で全スレッドに適用)。
+    # SCHED_FIFO は DCM 自身がメインスレッドにだけ付ける (init 後)。dataflow_mimic.yaml と同じ
+    cpu_affinity: [1]
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
@@ -38,6 +46,21 @@ nodes:
       - latency
       - settings_result
       - param_dump
+
+  # 操作パネル (http://<host>:8790/)。状態機械と補間軌道は rsarm_controller が持ち、
+  # この GUI は arm_command を送って arm_status / motor_status を表示するだけ
+  - id: foctive_robot_gui
+    path: ../src/python/run_node.bash
+    args: foctive_robot_gui/foctive_robot_gui.py
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      arm_status: rsarm_controller/arm_status
+      motor_status:
+        source: device_control_manager/motor_status
+        queue_size: 1
+    outputs:
+      - arm_command
 
   - id: xr_input
     path: dynamic

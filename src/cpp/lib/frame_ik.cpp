@@ -9,6 +9,7 @@
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
 #include <pinocchio/algorithm/kinematics.hpp>
+#include <pinocchio/algorithm/rnea.hpp>
 #include <pinocchio/algorithm/joint-configuration.hpp>
 
 namespace {
@@ -88,6 +89,14 @@ bool FrameIk::FramePosByName(const std::string& name, const Eigen::VectorXd& q,
     pinocchio::updateFramePlacement(model_, data_, fid);
     *out = data_.oMf[fid].translation();
     return true;
+}
+
+Eigen::VectorXd FrameIk::GravityTorque(const Eigen::VectorXd& q) {
+    SetQ(q);
+    const Eigen::VectorXd& g = pinocchio::computeGeneralizedGravity(model_, data_, q_full_);
+    Eigen::VectorXd out(joint_count());
+    for (int i = 0; i < joint_count(); ++i) out[i] = g[idx_v_[static_cast<size_t>(i)]];
+    return out;
 }
 
 double FrameIk::Step(const Eigen::Vector3d& target, Eigen::VectorXd& q,

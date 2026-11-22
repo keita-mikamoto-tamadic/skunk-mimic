@@ -1,7 +1,11 @@
-# RSARM 実機: TCP テレオペ (FOCTIVE/can0, RCM バイパス)
+# RSARM 実機: 状態機械 + 補間 + TCP テレオペ (FOCTIVE/can0、rsarm_controller が RSARM 版の RCM)
 #
-#   rsarm_controller ──motor_commands──▶ device_control_manager ⇄ can0
-#   device_control_manager ──motor_status──▶ rsarm_controller   (frame_ik: URDF 位置 IK)
+#   foctive_robot_gui ──arm_command──▶ rsarm_controller ──motor_commands──▶ device_control_manager ⇄ can0
+#                     ◀──arm_status───┘                 ◀──motor_status──┘   (frame_ik: URDF 位置 IK)
+#
+# rsarm_controller が RSARM 版の RCM (状態機械 + 3 ms 刻みの補間軌道)。操作は foctive_robot_gui
+# (http://<host>:8790/): サーボON → READY STEP1 (kp_scale 0.3 / kd_scale 0.1 で初期姿勢へ) →
+# READY STEP2 (kp/kd scale を robot_config の既定値へ) → RUN (run mode: キー/XR テレオペ、debug mode: 軸ごとの目標)。
 #
 # dataflow_rsarm_isaac.yaml のデバイス側を本物の DCM にしたもの。制御側は同一バイナリ。
 # POSITION 指令は FOCTIVE ではインピーダンス制御にマップされる (imp_kp/imp_kd は
@@ -26,16 +30,21 @@ nodes:
       motor_status: device_control_manager/motor_status
       drive_command: rsarm_web_input/drive_command
       home_command: rsarm_web_input/home_command
+      arm_command: foctive_robot_gui/arm_command
     outputs:
       - motor_commands
       - tcp_state
+      - arm_status
 
   - id: device_control_manager
     path: ../src/cpp/node/device_control_manager/build/device_control_manager
+    # CAN 制御ループを CPU1 に隔離 (dora が pre_exec で全スレッドに適用)。
+    # SCHED_FIFO は DCM 自身がメインスレッドにだけ付ける (init 後)。dataflow_mimic.yaml と同じ
+    cpu_affinity: [1]
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
-      tick: dora/timer/millis/3
+      tick: dora/timer/millis/2
       motor_commands: rsarm_controller/motor_commands
     outputs:
       - motor_status
@@ -43,6 +52,21 @@ nodes:
       - latency
       - settings_result
       - param_dump
+
+  # 操作パネル (http://<host>:8790/)。状態機械と補間軌道は rsarm_controller が持ち、
+  # この GUI は arm_command を送って arm_status / motor_status を表示するだけ
+  - id: foctive_robot_gui
+    path: ../src/python/run_node.bash
+    args: foctive_robot_gui/foctive_robot_gui.py
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      arm_status: rsarm_controller/arm_status
+      motor_status:
+        source: device_control_manager/motor_status
+        queue_size: 1
+    outputs:
+      - arm_command
 
   # ブラウザ GUI (キー入力 → drive_command / TCP XY プロット)。http://<host>:8795/
   - id: rsarm_web_input

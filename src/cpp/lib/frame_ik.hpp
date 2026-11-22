@@ -17,6 +17,8 @@
 
 #include <string>
 #include <vector>
+#include <algorithm>
+
 #include <Eigen/Core>
 #include <pinocchio/multibody/model.hpp>
 #include <pinocchio/multibody/data.hpp>
@@ -45,7 +47,18 @@ public:
     double Step(const Eigen::Vector3d& target, Eigen::VectorXd& q,
                 double max_step = 0.05, double damping = 1e-4);
 
-    // モデルから読んだ関節リミット (無ければ ±inf)
+    // q (joints 順) で姿勢を保持するのに要る重力トルク [Nm] (joints 順、モデルの関節の向き)。
+    // モデルの質量・重心 (URDF の <inertial>) から計算する
+    Eigen::VectorXd GravityTorque(const Eigen::VectorXd& q);
+
+    // 関節 i のリミットを [lo, hi] との共通部分に狭める (robot_config の機械リミットを IK に効かせる。
+    // URDF 側のリミットが広い / 無いモデルでも Step がストッパー角を超えた解を出さないように)
+    void NarrowLimit(int i, double lo, double hi) {
+        lower_[i] = std::max(lower_[i], lo);
+        upper_[i] = std::min(upper_[i], hi);
+    }
+
+    // 関節リミット (モデルの値を NarrowLimit で狭めたもの。無ければ ±inf)
     double lower(int i) const { return lower_[i]; }
     double upper(int i) const { return upper_[i]; }
 

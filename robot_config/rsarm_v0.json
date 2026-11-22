@@ -7,6 +7,7 @@
   ],
   "axis_count": 4,
   "interpolation_time": 3.0,
+  "grav_scale": 0.8,
   "model_urdf": "robot_file/rsarm_v0/rsarm.urdf",
   "realsense": {
     "cube_config": "robot_file/target_cube/config.json",
@@ -25,7 +26,9 @@
       "mech_lim_min": -2.356194,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
-      "torque_limit": 5.0
+      "torque_limit": 5.0,
+      "kp_scale": 0.8,
+      "kd_scale": 0.8
     },
     {
       "index": 1,
@@ -38,7 +41,9 @@
       "mech_lim_min": -1.919862,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
-      "torque_limit": 5.0
+      "torque_limit": 5.0,
+      "kp_scale": 0.8,
+      "kd_scale": 0.8
     },
     {
       "index": 2,
@@ -51,7 +56,9 @@
       "mech_lim_min": -2.705260,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
-      "torque_limit": 5.0
+      "torque_limit": 5.0,
+      "kp_scale": 0.7,
+      "kd_scale": 1.2
     },
     {
       "index": 3,
@@ -64,7 +71,9 @@
       "mech_lim_min": -2.530727,
       "velocity_limit": 20.0,
       "accel_limit": 500.0,
-      "torque_limit": 5.0
+      "torque_limit": 5.0,
+      "kp_scale": 0.7,
+      "kd_scale": 1.0
     }
   ],
   "keepout_boxes": [

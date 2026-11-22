@@ -25,6 +25,7 @@ RobotConfig Parse(const std::string& json_str) {
   config.robot_name = j.at("robot_name").get<std::string>();
   config.axis_count = j.at("axis_count").get<int>();
   config.interpolation_time = j.at("interpolation_time").get<double>();
+  config.grav_scale = j.value("grav_scale", 0.0);
   config.transport = j.value("transport", "socketcan");
   config.protocol = j.value("protocol", "moteus");
   config.controller = j.value("controller", "angle_pid");
@@ -81,6 +82,8 @@ RobotConfig Parse(const std::string& json_str) {
     a.velocity_limit = ParseDouble(ax.at("velocity_limit"));
     a.accel_limit = ParseDouble(ax.at("accel_limit"));
     a.torque_limit = ax.at("torque_limit").get<double>();
+    a.kp_scale = ax.value("kp_scale", 1.0);
+    a.kd_scale = ax.value("kd_scale", 0.5);
 
     if (a.comm_ch < 0 || a.comm_ch >= static_cast<int>(config.comm_ch.size())) {
       throw std::runtime_error("robot_config: axis '" + a.name +

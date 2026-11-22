@@ -25,6 +25,7 @@ initial_position へ戻る (記録中なら破棄)。箱の位置はブリッジ
                    dataflow 実行 1 回ごとに直下へ run_YYYYmmdd_HHMMSS/ を作り (初回保存時)、
                    その回のエピソードは demo_001.npz, demo_002.npz, ... とベタ置き
   ROBOT_CONFIG     joint_names の取得元 (既定 robot_config/rsarm_v0.json)
+  FOCTIVE_ROBOT_GUI_PORT  緊急サーボ OFF (Esc / ボタン) の送り先 = foctive_robot_gui のポート (既定 8790)
 """
 
 import json
@@ -55,7 +56,9 @@ drive_rx = -1.0
 tcp_json = b"{}"
 cmds_pending: list[str] = []   # ブラウザのボタン → dora スレッドで処理
 
-HTML = (Path(__file__).parent / "rsarm_web_input.html").read_bytes()
+# 緊急サーボ OFF は foctive_robot_gui (状態機械の操作パネル) へ送る。ページにそのポートを埋める
+HTML = (Path(__file__).parent / "rsarm_web_input.html").read_bytes().replace(
+    b"__ROBOT_GUI_PORT__", os.environ.get("FOCTIVE_ROBOT_GUI_PORT", "8790").encode())
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -17,6 +17,8 @@ struct AxisConfig {
   double velocity_limit;
   double accel_limit;
   double torque_limit;
+  double kp_scale;          // 既定の kp_scale (default 1.0)。rsarm_controller が READY 完了後に使う
+  double kd_scale;          // 既定の kd_scale (default 0.5)。同上 (FOCTIVE の imp_kp / imp_kd に乗算)
 
   // ゼロ点セット (SET_POSITION) で注入する角度 = 押し当てる側のストッパー角
   double ResetLimit() const { return reset_at_max ? mech_lim_max : mech_lim_min; }
@@ -26,6 +28,7 @@ struct RobotConfig {
   std::string robot_name;
   int axis_count;
   double interpolation_time;
+  double grav_scale;        // 重力補償トルクの倍率の初期値 (default 0 = なし)。rsarm_controller が使う (GUI で変更可)
   std::string transport;    // "socketcan" or "dummy"
   std::string protocol;     // "moteus" or "foctive" (default: "moteus")
   std::string controller;   // "angle_pid" etc. (default: "angle_pid")
