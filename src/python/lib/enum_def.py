@@ -22,6 +22,7 @@ class MotorState(IntEnum):
     POSITION_PD = 8       # 位置/速度PDゲイン+FFトルク (インピーダンス制御)
     CASCADE_POS_PID = 9   # 位置カスケードPID (FOCTIVE 専用)
     CASCADE_VEL_PID = 10  # 速度カスケードPID (FOCTIVE 専用)
+    PURE_IMPEDANCE = 11   # 上位の pos/vel/FFトルクをそのまま使うインピーダンス (FOCTIVE msg_bit 8)
 
 
 class State(IntEnum):

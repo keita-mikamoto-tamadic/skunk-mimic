@@ -16,7 +16,8 @@ namespace Foctive {
     kTorqueFB         = 5,
     kImpedanceControl = 6,
     kRamCapture       = 7,   // 電流ステップ応答の RAM キャプチャ (応答形式が通常と別)
-    // 8~14: reserve
+    kPureImpedanceControl = 8,  // 上位の pos / vel / torq をそのまま使うインピーダンス (プロファイルなし)
+    // 9~14: reserve
     kSettings         = 15,  // サーボ OFF
   };
 
@@ -31,6 +32,8 @@ namespace Foctive {
     kParamSet         = 103,  // 個別パラメータ設定
     kParamRead        = 104,  // 個別パラメータ読み出し
     kAnyValPosOffset    = 110,  // 現在位置を任意の値として設定
+    kPosOutMaxOffset    = 111,  // 現在位置をパラメータ pos_out_mx として設定 (可動範囲の上端で実行)
+    kPosOutMinOffset    = 112,  // 現在位置をパラメータ pos_out_mn として設定 (可動範囲の下端で実行)
     kError            = 255,  // エラー応答 (param_num 不一致 / LUT 書込禁止 等)
   };
 
@@ -84,6 +87,7 @@ namespace Foctive {
       case MotorState::POSITION:    return MsgBit::kImpedanceControl;
       case MotorState::VELOCITY:    return MsgBit::kImpedanceControl;
       case MotorState::POSITION_PD: return MsgBit::kImpedanceControl;
+      case MotorState::PURE_IMPEDANCE: return MsgBit::kPureImpedanceControl;
       // FOCTIVE ネイティブ カスケードPID
       case MotorState::CASCADE_POS_PID: return MsgBit::kPositionControl;
       case MotorState::CASCADE_VEL_PID: return MsgBit::kVelocityControl;
@@ -138,8 +142,9 @@ namespace Foctive {
       // インピーダンス系(msg_bit=6): POSITION/VELOCITY/POSITION_PD 共通。
       // pos, vel, torq, kp_scale, kd_scale, accel_limit = 24byte。
       // 各モードの詰め方(pos/vel/kp/kd の値)は ToCommand 側で決める。
-      // 注: accel_limit(offset 20)を効かせるにはファーム側の読み取り追加が必要
-      //     (現ファームは 20byte のみ読み、余剰は無視 = 送っても無害)。
+      // accel_limit(offset 20)はファームが読む (comm_base.cc UnpackRefValByMode):
+      // >0 なら pos 目標の台形プロファイルの加速度上限、0 ならパラメータ accel_limit。
+      // pos 指定時の vel はファームが使わない (kd 項の基準はプロファイル速度)。
       case MotorState::POSITION:
       case MotorState::VELOCITY:
       case MotorState::POSITION_PD:
@@ -149,6 +154,17 @@ namespace Foctive {
         push(cmd.kp_scale);
         push(cmd.kd_scale);
         push(cmd.accel_limit);
+        break;
+
+      // ピュアインピーダンス(msg_bit=8): pos, vel, torq, kp_scale, kd_scale = 20byte。
+      // ファームは台形プロファイルを通さず pos / vel をそのまま kp / kd 項の基準にする
+      // (vel は velocity_limit でクランプ、pos=NaN は位置項なし)。
+      case MotorState::PURE_IMPEDANCE:
+        push(cmd.pos);
+        push(cmd.vel);
+        push(cmd.torq);
+        push(cmd.kp_scale);
+        push(cmd.kd_scale);
         break;
 
       // FOCTIVE ネイティブ カスケードPID: [target, accel_limit]
@@ -239,6 +255,13 @@ namespace Foctive {
     StartSettingsFrame(SettingsCmd::kAnyValPosOffset, device_id, out);
     std::memcpy(&out.data[out.size], &target_pos, 4);
     out.size += 4;
+  }
+
+  // cmd=111 / 112 現在位置を pos_out_mx / pos_out_mn として設定: [cmd] のみ。
+  // 値はファームのパラメータから取る。バーニア有効時はこの位置が判別範囲の上端 / 下端になる。
+  inline void MakePosOutOffset(uint8_t device_id, bool at_max, CanFdFrame& out) {
+    StartSettingsFrame(at_max ? SettingsCmd::kPosOutMaxOffset : SettingsCmd::kPosOutMinOffset,
+                       device_id, out);
   }
 
   // cmd=104 個別パラメータ読み出し要求: [cmd, param_index]
@@ -337,7 +360,9 @@ namespace Foctive {
         break;
       }
 
-      case SettingsCmd::kAnyValPosOffset:   // 110: [cmd, offset(float)] (適用 offset)
+      case SettingsCmd::kAnyValPosOffset:   // 110 / 111 / 112: [cmd, offset(float)] (適用 offset)
+      case SettingsCmd::kPosOutMaxOffset:
+      case SettingsCmd::kPosOutMinOffset:
         std::memcpy(r.value, &data[1], 4);
         r.ok = true;
         break;

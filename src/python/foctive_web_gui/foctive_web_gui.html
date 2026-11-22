@@ -205,7 +205,9 @@
       <button id="setpos">設定</button>
     </div>
     <p class="note" style="display:block">ストッパーに押し当てた姿勢で、config の機械リミット
-      (mech_lim_max / mech_lim_min) をそのままセットする:</p>
+      (mech_lim_max / mech_lim_min) をパラメータ pos_out_mx / pos_out_mn に書き、現在位置をその値にする
+      (cmd=111 / 112)。バーニア有効時は、この位置が絶対位置の判別範囲の上端 / 下端になる
+      (可動範囲の途中で折り返さない)。残すには EEPROM 保存:</p>
     <div class="row">
       <button id="setpos-max">max にセット</button>
       <button id="setpos-min">min にセット</button>
@@ -374,13 +376,23 @@ function renderLimButtons(){
     $(`setpos-${side}`).disabled = v === null;
   }
 }
+const PN = { max: "mx", min: "mn" };
 async function setposLimit(side){
   if (prmAxis() === "all") return;
   const ax = CFG.axes[prmAxis()], v = ax[`mech_lim_${side}`];
   if (!confirm(`軸 ${prmAxis()} (${ax.name}) を ${side} 側ストッパーに押し当てていますか？\n`
-             + `現在位置を mech_lim_${side} = ${v} rad (${deg(v)}°) にセットします。`)) return;
-  const j = await settings("setpos", { value: v });
-  if (j.ok) log(`現在位置 → mech_lim_${side} ${v} rad (offset=${j.offset.toFixed(4)})`, "ok");
+             + `pos_out_${PN[side]} に mech_lim_${side} = ${v} rad (${deg(v)}°) を書き、`
+             + `現在位置をその値にセットします。`)) return;
+  // 1. config のストッパー角をパラメータに書く  2. cmd=111 / 112 で現在位置をその値にする
+  const p = PARAMS.find(q => q.name === `pos_out_${PN[side]}`);
+  if (!p) { log(`pos_out_${PN[side]} がパラメータ一覧に無い`, "err"); return; }
+  const w = await settings("pwrite", { index: p.index, value: v });
+  if (!w.ok) return;
+  current[p.name] = w.value; renderParams();
+  const j = await settings(`setpos_${side}`);
+  if (!j.ok) return;
+  log(`現在位置 → pos_out_${PN[side]} ${v} rad (offset=${j.offset.toFixed(4)})`, "ok");
+  await readAll();  // anyval_pos_offset / multiturn_bit がファーム側で変わるので表を読み直す
 }
 $("setpos-max").onclick = () => setposLimit("max");
 $("setpos-min").onclick = () => setposLimit("min");

@@ -17,7 +17,10 @@ enum class MotorState : uint8_t {
     // POSITION/VELOCITY は driver 層でインピーダンス系にマップ(moteus 互換)。
     // 下は FOCTIVE ネイティブのカスケードPID(moteus 非対応 → moteus では停止)。
     CASCADE_POS_PID = 9,   // 位置カスケードPID (FOCTIVE 専用)
-    CASCADE_VEL_PID = 10   // 速度カスケードPID (FOCTIVE 専用)
+    CASCADE_VEL_PID = 10,  // 速度カスケードPID (FOCTIVE 専用)
+    // 上位の pos/vel/FFトルクをそのまま使うインピーダンス (FOCTIVE msg_bit 8、モータ側の
+    // プロファイルなし。kd 項の基準 = ref_val_1)。補間を上位が持つノード用。moteus 非対応
+    PURE_IMPEDANCE = 11
 };
 
 // ステートマシンの状態

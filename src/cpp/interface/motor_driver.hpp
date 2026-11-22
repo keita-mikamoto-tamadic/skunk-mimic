@@ -79,6 +79,12 @@ public:
     virtual bool AnyValPosOffset(int device_id, float target_pos,
                                float* out_offset, int timeout_ms) = 0;
 
+    // 現在位置をパラメータ pos_out_mx (at_max) / pos_out_mn として設定 (cmd=111 / 112)。
+    // 可動範囲の端 (ストッパー) に当てた姿勢で実行する。適用 offset を out_offset へ書く。
+    // 非対応ドライバは false。
+    virtual bool PosOutOffset(int device_id, bool at_max,
+                              float* out_offset, int timeout_ms) = 0;
+
 protected:
     MotorDriver() = default;
 };

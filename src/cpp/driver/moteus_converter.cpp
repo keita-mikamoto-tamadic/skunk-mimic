@@ -114,7 +114,7 @@ size_t MoteusConverter::BuildCommandFrame(
     }
     moteus::PositionMode::Make(&writer, cmd, fmt);
   } else {
-    // CURRENT/VOLTAGE/POSITION_PD/CASCADE_POS_PID/CASCADE_VEL_PID は moteus 非対応。
+    // CURRENT/VOLTAGE/POSITION_PD/CASCADE_POS_PID/CASCADE_VEL_PID/PURE_IMPEDANCE は moteus 非対応。
     // 誤って送られても動かさない (StopMode = 電流カット)。
     moteus::StopMode::Command cmd;
     moteus::StopMode::Format fmt;

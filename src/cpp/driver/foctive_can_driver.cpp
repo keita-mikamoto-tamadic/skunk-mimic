@@ -53,6 +53,13 @@ static Foctive::Command ToCommand(const AxisRef& ref) {
       cmd.kd_scale    = ref.kv_scale;
       cmd.accel_limit = ref.accel_limit;
       break;
+    case MotorState::PURE_IMPEDANCE:  // 上位の pos/vel/FFトルクをそのまま使う (msg_bit 8)
+      cmd.pos      = ref.ref_val;
+      cmd.vel      = ref.ref_val_1;
+      cmd.torq     = ref.ref_val_2;
+      cmd.kp_scale = ref.kp_scale;
+      cmd.kd_scale = ref.kv_scale;
+      break;
     // FOCTIVE ネイティブ カスケードPID (moteus 非対応)
     case MotorState::CASCADE_POS_PID:
       cmd.pos         = ref.ref_val;
@@ -554,12 +561,31 @@ bool FoctiveCanDriver::FrictionCalibrate(int device_id, int timeout_ms) {
 
 bool FoctiveCanDriver::AnyValPosOffset(int device_id, float target_pos,
                                      float* out_offset, int timeout_ms) {
-  // 1. cmd=110 現在位置設定要求 [110, float target_pos]
+  // cmd=110 現在位置設定要求 [110, float target_pos]
   Foctive::CanFdFrame tx;
   Foctive::MakeAnyValPosOffset(static_cast<uint8_t>(device_id), target_pos, tx);
+  return RequestPosOffset(device_id, tx, Foctive::SettingsCmd::kAnyValPosOffset,
+                          out_offset, timeout_ms);
+}
+
+bool FoctiveCanDriver::PosOutOffset(int device_id, bool at_max,
+                                    float* out_offset, int timeout_ms) {
+  // cmd=111 / 112 現在位置を pos_out_mx / pos_out_mn として設定 [cmd]
+  Foctive::CanFdFrame tx;
+  Foctive::MakePosOutOffset(static_cast<uint8_t>(device_id), at_max, tx);
+  return RequestPosOffset(device_id, tx,
+                          at_max ? Foctive::SettingsCmd::kPosOutMaxOffset
+                                 : Foctive::SettingsCmd::kPosOutMinOffset,
+                          out_offset, timeout_ms);
+}
+
+// 位置オフセット系 (cmd=110 / 111 / 112) の送信と返信待ち。返信は [cmd, offset(float)]
+bool FoctiveCanDriver::RequestPosOffset(int device_id, const Foctive::CanFdFrame& tx,
+                                        Foctive::SettingsCmd cmd,
+                                        float* out_offset, int timeout_ms) {
   comm_.SendFrame(tx.canid_, tx.data, tx.size, /*extended=*/false);
 
-  // 2. 返信 [110, offset(float)] を待つ(即返信・単フレーム)
+  // 返信を待つ(即返信・単フレーム)
   uint8_t rx[kMaxFrameSize];
   size_t rxlen;
   auto deadline = std::chrono::steady_clock::now()
@@ -584,7 +610,7 @@ bool FoctiveCanDriver::AnyValPosOffset(int device_id, float target_pos,
     frame.size = static_cast<uint8_t>(rxlen);
     Foctive::MotParam dummy;  // ゼロ点応答は MotParam を書き換えない
     Foctive::SettingsReply reply = Foctive::ParseSettings(frame, dummy);
-    if (reply.cmd != Foctive::SettingsCmd::kAnyValPosOffset) continue;
+    if (reply.cmd != cmd) continue;
     if (out_offset) std::memcpy(out_offset, reply.value, 4);  // 適用 offset(float)
     return reply.ok;
   }

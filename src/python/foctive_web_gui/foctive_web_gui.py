@@ -89,6 +89,8 @@ SETTINGS_OPS = {
     "capture": (None, 5.0),  # RAM キャプチャ (capture_request。DCM 2s + 余裕)
     "fcalib":  (3, 65.0),   # 摩擦キャリブ。ファームに打ち切り無し → DCM 60s + 余裕
     "setpos":  (110, 1.0),
+    "setpos_max": (111, 1.0),  # 現在位置 = pos_out_mx (上端ストッパー)
+    "setpos_min": (112, 1.0),  # 現在位置 = pos_out_mn (下端ストッパー)
 }
 
 LUT_INDEX = PARAM_SCALARS_WIRE_INDEX["elec_angle_ofs"]  # 書き込み不可
@@ -602,7 +604,7 @@ class GuiNode:
                 out["old_value"] = decode_param(res.param_index, res.old_value)
         elif job.op == "calib":
             out["pos"] = u2f(res.value)
-        elif job.op == "setpos":
+        elif job.op in ("setpos", "setpos_max", "setpos_min"):
             out["offset"] = u2f(res.value)
         elif job.op in ("readall", "load"):
             if job.dump is None:

@@ -29,6 +29,7 @@ public:
         return false;
     }
     bool AnyValPosOffset(int, float, float*, int) override { return false; }
+    bool PosOutOffset(int, bool, float*, int) override { return false; }
 
 private:
     double dummy_pos_ = 0.0;

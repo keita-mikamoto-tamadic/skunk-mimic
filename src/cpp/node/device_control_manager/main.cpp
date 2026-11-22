@@ -449,6 +449,15 @@ int main() {
                         std::memcpy(&res.value, &offset, 4);  // 適用 offset
                         break;
                     }
+                    case 111:    // 現在位置を pos_out_mx として設定 (上端ストッパー)
+                    case 112: {  // 現在位置を pos_out_mn として設定 (下端ストッパー)
+                        float offset = 0;
+                        bool ok = driver->PosOutOffset(
+                            req.device_id, req.cmd == 111, &offset, 50);
+                        res.ok = ok ? 1 : 0;
+                        std::memcpy(&res.value, &offset, 4);  // 適用 offset
+                        break;
+                    }
                     case 104: {  // 個別パラメータ読み出し
                         uint8_t val[4] = {0};
                         bool ok = driver->ReadParam(

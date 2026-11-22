@@ -32,6 +32,7 @@ public:
         return false;
     }
     bool AnyValPosOffset(int, float, float*, int) override { return false; }
+    bool PosOutOffset(int, bool, float*, int) override { return false; }
 
 private:
     SocketCanComm comm_;

@@ -14,7 +14,8 @@
 #   dora start dora_dataflow/dataflow_foctive_control.yaml
 #   ブラウザで http://<host>:8780/
 #
-# 別モータ/別 CAN にするときは ROBOT_CONFIG を 2 ノードとも同じファイルに揃える。
+# 別モータ/別 CAN にするときは下の ROBOT_CONFIG (&robot_config) 1 か所だけ書き換える
+# (device_control_manager は YAML エイリアス *robot_config で同じ値を参照する)。
 
 nodes:
 
@@ -24,7 +25,7 @@ nodes:
     # motor_status の意図的な drop (queue_size: 1) で毎回 WARN が出るので抑制
     min_log_level: error
     env:
-      ROBOT_CONFIG: robot_config/foctive_motor_test.json
+      ROBOT_CONFIG: &robot_config robot_config/rsarm_v0.json
       FOCTIVE_WEB_GUI_PORT: "8780"
     inputs:
       # 1kHz で来るが GUI は最新値だけでよい (古いものは捨てる)
@@ -42,7 +43,7 @@ nodes:
   - id: device_control_manager
     path: ../src/cpp/node/device_control_manager/build/device_control_manager
     env:
-      ROBOT_CONFIG: robot_config/foctive_motor_test.json
+      ROBOT_CONFIG: *robot_config
     inputs:
       tick: dora/timer/millis/10
       motor_commands: foctive_web_gui/motor_commands

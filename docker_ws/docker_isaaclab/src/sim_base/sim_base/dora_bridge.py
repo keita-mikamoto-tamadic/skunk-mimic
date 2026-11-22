@@ -15,7 +15,7 @@ So the sim slots into a skunk-mimic dataflow in place of device_control_manager 
 Start the dataflow (dora daemon of the same dora commit, see the Dockerfile), then the sim with --bridge dora.
 Axes are joints by name, in axis order (--dora_axes; default: every joint in Isaac order).
 
-The articulation takes position targets only: POSITION / POSITION_PD / CASCADE_POS_PID set the target to ref_val,
+The articulation takes position targets only: POSITION / POSITION_PD / CASCADE_POS_PID / PURE_IMPEDANCE set the target to ref_val,
 OFF and STOP hold the position they were entered at, the other modes (velocity, torque, current, voltage) are
 ignored and hold too. Gain scales and limits are not applied.
 """
@@ -28,8 +28,8 @@ from .bridge import Bridge
 from .skunk_format import load_structs
 
 # MotorState: mirror of skunk-mimic src/cpp/lib/enum_def.hpp (the source; src/python/lib/enum_def.py mirrors it too)
-MOTOR_OFF, MOTOR_STOP, MOTOR_POSITION, MOTOR_POSITION_PD, MOTOR_CASCADE_POS_PID = 0, 1, 2, 8, 9
-POSITION_MODES = {MOTOR_POSITION, MOTOR_POSITION_PD, MOTOR_CASCADE_POS_PID}
+MOTOR_OFF, MOTOR_STOP, MOTOR_POSITION, MOTOR_POSITION_PD, MOTOR_CASCADE_POS_PID, MOTOR_PURE_IMPEDANCE = 0, 1, 2, 8, 9, 11
+POSITION_MODES = {MOTOR_POSITION, MOTOR_POSITION_PD, MOTOR_CASCADE_POS_PID, MOTOR_PURE_IMPEDANCE}
 
 
 class DoraBridge(Bridge):

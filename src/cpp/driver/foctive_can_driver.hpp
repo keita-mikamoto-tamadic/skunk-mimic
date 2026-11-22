@@ -50,6 +50,9 @@ public:
   // ファームが適用した offset を out_offset に書き、true を返す。
   bool AnyValPosOffset(int device_id, float target_pos,
                      float* out_offset, int timeout_ms) override;
+  // 現在位置を pos_out_mx / pos_out_mn として設定(cmd=111 / 112)
+  bool PosOutOffset(int device_id, bool at_max,
+                    float* out_offset, int timeout_ms) override;
   // 保持中の MotParam を参照(FOCTIVE 専用, 確認・表示用)
   const Foctive::MotParam& Params(int device_id);
 
@@ -64,6 +67,9 @@ private:
 
   // 指定 cmd の設定モード単フレーム応答を待つ (キャリブ等の長時間待ち用)。
   // 応答をデコードして保持 MotParam に反映する。タイムアウトなら false。
+  // 位置オフセット系 (cmd=110 / 111 / 112) の送信と返信待ち
+  bool RequestPosOffset(int device_id, const Foctive::CanFdFrame& tx, Foctive::SettingsCmd cmd,
+                        float* out_offset, int timeout_ms);
   bool WaitSettingsReply(int device_id, Foctive::SettingsCmd cmd, int timeout_ms,
                          Foctive::SettingsReply* out);
 
