@@ -117,6 +117,9 @@ class InterpolatedNewtonIKActionCfg(NewtonInverseKinematicsActionCfg):
     class_type: type | str = "sim_base.newton_ik_action:InterpolatedNewtonIKAction"
     max_goal_lead: float = 0.03
     """Largest gap between a position goal and the measured point [m]."""
+    goal_min: tuple[float, float, float] | None = None
+    goal_max: tuple[float, float, float] | None = None
+    """Box the position goals stay in, root frame [m] (None: no limit; +-inf for an axis without one)."""
 
 
 @configclass

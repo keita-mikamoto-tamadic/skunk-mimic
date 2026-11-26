@@ -17,7 +17,8 @@ class InterpolatedNewtonIKAction(NewtonInverseKinematicsAction):
     with the goal kept between policy steps and interpolated over each step's physics steps.
 
     Goal: each policy step moves each pose objective's position goal by ``scale * clip(action, -1, 1)`` from where the
-    previous step's goal was, kept within ``max_goal_lead`` [m] of the measured point. The base's relative mode
+    previous step's goal was, kept within ``max_goal_lead`` [m] of the measured point and inside the box
+    ``goal_min`` .. ``goal_max`` (root frame) if given. The base's relative mode
     re-bases on the measured point instead, so at zero action the IK answer is the measured joints, the drives have
     no error to hold against gravity and the arm sags (RSARM: 1.5 cm/s).
     Interpolation: the base solves IK to the targets on every physics step (``apply_actions``); here each physics step
@@ -36,6 +37,9 @@ class InterpolatedNewtonIKAction(NewtonInverseKinematicsAction):
         pose_cfgs = [o for o in cfg.objectives if isinstance(o, NewtonIKPoseObjectiveCfg)]
         self._scales = [float(c.scale) for c in pose_cfgs]
         self._offsets = [torch.tensor(c.body_offset_pos, device=self.device).repeat(self.num_envs, 1) for c in pose_cfgs]
+        inf = float("inf")
+        self._goal_min = torch.tensor(cfg.goal_min or (-inf,) * 3, device=self.device)
+        self._goal_max = torch.tensor(cfg.goal_max or (inf,) * 3, device=self.device)
 
     @property
     def goal(self) -> torch.Tensor:
@@ -63,7 +67,8 @@ class InterpolatedNewtonIKAction(NewtonInverseKinematicsAction):
             start = torch.where(has, self._end[i], measured)
             step = self._processed_actions[:, driver.action_offset : driver.action_offset + 3] * self._scales[i]
             self._start[i] = start
-            self._end[i] = torch.clamp(start + step, measured - lead, measured + lead)
+            end = torch.clamp(start + step, measured - lead, measured + lead)
+            self._end[i] = torch.clamp(end, self._goal_min, self._goal_max)
         self._has_end.fill_(True)
         self._substep = 0
 

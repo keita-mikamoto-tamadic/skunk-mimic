@@ -56,7 +56,9 @@ TABLE_CFG = AssetBaseCfg(
 
 # top face of the table plate at the blue box (its collider Cube too) [m]
 TABLE_TOP_Z = -0.290
-BLUE_BOX_SIZE = 0.05
+# edge of the real box: the AprilCube of robot_file/target_cube (config.json box_dims, 53.33 mm)
+BLUE_BOX_SIZE = 0.05333
+BLUE_BOX_MASS = 0.0333  # the real box, weighed [kg]
 
 BLUE_BOX_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BlueBox",
@@ -64,10 +66,10 @@ BLUE_BOX_CFG = RigidObjectCfg(
         size=(BLUE_BOX_SIZE,) * 3,
         rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
         collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        mass_props=sim_utils.MassCfg(mass=0.1),
+        mass_props=sim_utils.MassCfg(mass=BLUE_BOX_MASS),
         physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.8, dynamic_friction=0.8),
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.05, 0.2, 0.8)),
     ),
     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.2, -0.05, TABLE_TOP_Z + BLUE_BOX_SIZE / 2)),
 )
-"""50 mm blue cube resting on the table at x = 200 mm, y = -200 mm (robot frame)."""
+"""Blue cube (the real AprilCube's size) resting on the table at x = 200 mm, y = -50 mm (robot frame)."""
