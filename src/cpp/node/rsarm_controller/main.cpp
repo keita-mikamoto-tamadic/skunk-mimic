@@ -42,6 +42,8 @@
  *   RSARM_MAX_VEL          TCP 速度スケール [m/s] (既定 0.25)
  *   (重力補償の倍率は環境変数ではなく robot_config の grav_scale が初期値、GUI から変更: ArmCommand op=12)
  *   RSARM_Y_MAX            TCP ゴールの y 上限 [m] (既定 0.1。支柱側へ行かせない)
+ *   RSARM_Y_MIN            TCP ゴールの y 下限 [m] (既定 -0.25)
+ *   RSARM_XR_OMEGA         XR 絶対指令をならす 2 次フィルタの角周波数 [rad/s] (既定 30 = 遅れ約 60 ms)
  *   RSARM_MAX_ACC          キーテレオペのゴール速度の加速度上限 [m/s²] (既定 0.5)
  *   RSARM_ELBOW_MIN        許容する肘の最伸展角 [rad] (既定 -0.35、0 = 伸び切り)
  *   RSARM_Z_MIN            TCP 高さの下限 [m] (既定 -0.265 = テーブル天板 -0.290 + 25 mm)
@@ -214,11 +216,15 @@ int main() {
   const double max_vel = EnvDouble("RSARM_MAX_VEL", 0.25);
   // キーテレオペのゴール速度の加速度上限 [m/s²] (キーのオン・オフで速度を階段にしない)
   const double max_acc = EnvDouble("RSARM_MAX_ACC", 0.5);
+  // XR の絶対指令をならす 2 次フィルタの角周波数 [rad/s] (大きいほど遅れが小さく、ならしが弱い)
+  const double xr_omega = EnvDouble("RSARM_XR_OMEGA", 30.0);
   const double elbow_min = EnvDouble("RSARM_ELBOW_MIN", -0.35);
   const double z_min = EnvDouble("RSARM_Z_MIN", -0.265);
   // TCP ゴールの y 上限 [m]。これより +y 側 (テーブルの支柱側) へ行くと肘が支柱のキープアウトに
   // 当たり、避けながら進んで肘の向きが変わってしまうので、TCP の指令側で手前に止める
   const double y_max = EnvDouble("RSARM_Y_MAX", 0.1);
+  // TCP ゴールの y 下限 [m] (支柱と反対側)。上限と同じく面に沿って x / z へは動ける
+  const double y_min = EnvDouble("RSARM_Y_MIN", -0.25);
   // キープアウト AABB のマージン (TCP 先端球 半径 ~15 mm + 余裕)
   const double keepout_margin = EnvDouble("RSARM_KEEPOUT_MARGIN", 0.02);
   // 肘構造物の半径 [m]。肘 (A400 原点) は FK で出る既知の点なので、
@@ -248,7 +254,7 @@ int main() {
             << ik_cfg.frame << "'\n  P = (" << P.x() << ", " << P.y() << ", " << P.z()
             << "), L1 = " << L1 << ", L2 = " << L2 << " → r_max = " << r_max
             << " m (elbow_min " << elbow_min << ")\n  max_vel = " << max_vel
-            << " m/s, z_min = " << z_min << ", y_max = " << y_max << ", READY " << config.interpolation_time
+            << " m/s, z_min = " << z_min << ", y = " << y_min << " .. " << y_max << ", READY " << config.interpolation_time
             << " s + " << ready_ramp_time << " s" << (auto_run ? ", AUTO_RUN" : "") << std::endl;
 
   // ---- 状態 ----
@@ -299,6 +305,7 @@ int main() {
   // XR クラッチテレオペ: engaged の間は tcp_cmd がゴールを上書きする (drive より優先)
   Eigen::Vector3d tcp_cmd = Eigen::Vector3d::Zero();
   bool tcp_cmd_engaged = false;
+  bool xr_prev = false;          // 前周期に XR 指令が有効だったか (離した瞬間の検出)
   double tcp_cmd_rx_time = -1.0;
   double last_status_time = -1.0;
   long status_count = 0;
@@ -734,13 +741,17 @@ int main() {
           const Eigen::Vector3d goal_start = goal;
           const bool xr_active = tcp_cmd_engaged &&
               tcp_cmd_rx_time > 0.0 && now - tcp_cmd_rx_time < kTcpCmdTimeout;
+          // XR のクラッチを離したらその場で止める (デッドマン。速度を持ち越して惰行させない)
+          if (xr_prev && !xr_active) goal_vel.setZero();
+          xr_prev = xr_active;
           if (xr_active) {
-            // 絶対指令へも max_vel でレート制限 (係合直後の不連続・通信飛び対策)
-            Eigen::Vector3d step = tcp_cmd - goal;
-            const double norm = step.norm();
-            const double lim = max_vel * dt;
-            if (norm > lim) step *= lim / norm;
-            goal += step;
+            // XR の絶対指令は 60 Hz 程度でしか更新されない。そのまま追うと 3 ms の制御周期では
+            // 「1 周期で跳んで数周期止まる」階段になり、速度指令 (kd 項の基準) が毎回跳ねる。
+            // 臨界減衰の 2 次フィルタでゴールを指令へ寄せ、速度を連続にする (遅れ ≈ 2/ω)。
+            // 速度は max_vel で制限 (係合直後の不連続・通信飛び対策)
+            goal_vel += (xr_omega * xr_omega * (tcp_cmd - goal) - 2.0 * xr_omega * goal_vel) * dt;
+            if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
+            goal += goal_vel * dt;
           } else {
             // drive の staleness → 目標速度 0。ゴール速度は max_acc で目標速度へ寄せる
             // (キーのオン・オフで速度を階段にしない = 台形の速度プロファイル)
@@ -760,7 +771,8 @@ int main() {
           // 関節 (yaw) の角度が変わってしまう (4 軸の冗長性ぶん、IK の解は経路に依存する)
           const double moved_pre = (goal - goal_start).norm();   // クランプ前にこの周期で進めた量
           goal.z() = std::clamp(goal.z(), z_min, P.z() + r_max - 0.02);
-          goal.y() = std::min(goal.y(), y_max);   // 支柱側へ行かせない (面に沿って x / z へは動ける)
+          // y 上限 = 支柱側へ行かせない、y 下限 = 反対側の端 (どちらも面に沿って x / z へは動ける)
+          goal.y() = std::clamp(goal.y(), y_min, y_max);
           {
             const double r_lim = r_max * (1.0 - 1e-9);
             const Eigen::Vector3d s0 = goal_start - P;

@@ -41,6 +41,7 @@ services:
     network_mode: host
     environment:
       - CLOUDXR_DIR=${HOME}/.cloudxr
+      - XR_POS_SCALE=0.5
       # XR_POS_SCALE / XR_FINE_SCALE / XR_USE_TORSO / XR_RATE_HZ は xr_input.py 参照
     volumes:
       - ${HOME}/.cloudxr:${HOME}/.cloudxr
