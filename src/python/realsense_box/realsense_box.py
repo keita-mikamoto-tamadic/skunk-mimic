@@ -6,6 +6,8 @@ isaac_sim ブリッジが出す真値 box_pose と同じ構造体・同じ入力
 dora 側はシムか実機かを知らずに済む。カメラは開かない (realsense_camera の image を受けるだけ。
 内部パラメータも画像の metadata から取る)。画像が来ない・ライブラリ未導入・未キャリブ・
 検出ロストの間も止まらず valid=0 を送り続ける (dataflow を道連れにしない)。
+valid=0 の間の x / y / z / yaw は最後に検出できた値のまま (timestamp もその検出時刻)。
+一度も検出できていない間だけ 0 を送る。使ってよい値かどうかは必ず valid で判断する。
 
 推定は cube_pose.py: aprilcube でタグ隅点を検出し、「キューブは机の上に平らにある」拘束のもと
 机上の (x, y, yaw) を解く (単眼 PnP の奥行き誤差を避ける)。カメラ → ロボット基底の変換は
@@ -71,6 +73,7 @@ def main():
     detector = detector_intr = None
     detected = False
     last = None   # 直近の有効な BoxPose
+    held = None   # 最後に検出できた BoxPose (ロスト中も消さない。valid=0 で送る値に使う)
 
     while True:
         event = node.next()
@@ -95,7 +98,7 @@ def main():
             hit = detector.detect(bgr)
             if hit is not None:
                 p, yaw, _ = cube_pose.locate_on_table(detector, hit, R_bc, t_bc, z_center)
-                last = BoxPose(timestamp=now, x=p[0], y=p[1], z=p[2], yaw=yaw, valid=1)
+                last = held = BoxPose(timestamp=now, x=p[0], y=p[1], z=p[2], yaw=yaw, valid=1)
             else:
                 last = None
             if (hit is not None) != detected:
@@ -106,7 +109,13 @@ def main():
             # 画像の無い tick は直前の推定を保持。HOLD_SEC を超えて更新が無ければ無効
             if last is not None and now - last.timestamp > HOLD_SEC:
                 last = None
-            rec = last if last is not None else BoxPose(timestamp=now, valid=0)
+            if last is not None:
+                rec = last
+            elif held is not None:      # ロスト中: 値は最後の検出のまま、valid だけ 0
+                rec = BoxPose(timestamp=held.timestamp, x=held.x, y=held.y, z=held.z,
+                              yaw=held.yaw, valid=0)
+            else:
+                rec = BoxPose(timestamp=now, valid=0)
             node.send_output("box_pose", pa.array(list(pack_box_pose(rec)), type=pa.uint8()))
 
 

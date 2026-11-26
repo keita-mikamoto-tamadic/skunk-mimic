@@ -35,6 +35,7 @@
   RERUN_JPEG     カラー画像を JPEG にして流すときの品質 (1〜100)。既定 0 = 無圧縮。
                  記録するとき (1280x720 の無圧縮は毎秒 40 MB) や serve のときに指定する
   RERUN_APP      Rerun 上のアプリ名 (既定 skunk-mimic)
+  RERUN_FLUSH_TICK_SECS  SDK がまとめて送る間隔 [s] (Rerun 自身の設定)。ビューアへ流すときの既定は 0.008
 
 ビューアが開けない・接続が切れても止まらない (dataflow を道連れにしない)。
 
@@ -115,6 +116,10 @@ def start_rerun(rr):
     """RERUN_MODE / RERUN_SAVE に従って出力先を決める。失敗しても例外は外に出さない。"""
     mode = os.environ.get("RERUN_MODE", "spawn")
     save = os.environ.get("RERUN_SAVE") or None
+    if mode in ("spawn", "serve"):
+        # SDK の既定は 200 ms ごとのまとめ送り。画像が 6 枚ずつ固まって届くので、表示が
+        # 0.09〜0.35 s 遅れでカクつく (実測)。8 ms にすると 0.15 s 前後で一定になる
+        os.environ.setdefault("RERUN_FLUSH_TICK_SECS", "0.008")
     rr.init(os.environ.get("RERUN_APP", "skunk-mimic"))
     try:
         if mode == "serve":

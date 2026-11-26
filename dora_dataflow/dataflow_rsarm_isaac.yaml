@@ -54,6 +54,9 @@ nodes:
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
       motor_status: isaac_sim/motor_status
+      motor_commands:                 # 記録用の関節指令角 (最新の 1 個だけあればよい)
+        source: rsarm_controller/motor_commands
+        queue_size: 1
       box_pose: isaac_sim/box_pose
     outputs:
       - drive_command

@@ -8,6 +8,8 @@
   h1 { font-size:1.1rem; margin:0 0 10px; }
   #status { color:#9aa4ae; font-size:0.9rem; white-space:pre; margin-bottom:8px; }
   canvas { background:#0d0f12; border:1px solid #2a2f36; border-radius:6px; }
+  #views { display:flex; flex-direction:column; gap:12px; align-items:flex-start; }
+  #cam { border:1px solid #2a2f36; border-radius:6px; max-width:100%; }
   #legend { color:#9aa4ae; font-size:0.8rem; margin-top:6px; }
   kbd { background:#2a2f36; border-radius:4px; padding:1px 6px; }
   #rec { margin:0 0 10px; }
@@ -31,10 +33,14 @@
   <span id="recinfo"></span>
 </div>
 <div id="status">--</div>
-<canvas id="plot" width="560" height="560"></canvas>
+<div id="views">
+  <img id="cam" alt="" hidden>
+  <canvas id="plot" width="560" height="560"></canvas>
+</div>
 <div id="legend">
   <kbd>↑</kbd><kbd>↓</kbd> = ±x / <kbd>←</kbd><kbd>→</kbd> = ±y / <kbd>W</kbd><kbd>S</kbd> = ±z
   — 緑 = TCP (軌跡付き) / 橙十字 = 目標 / 青四角 = 箱 (シム真値 / RealSense) / 白円 = 到達半径。上 = +x [m]
+  <br>カメラ画像の印 = 箱の推定位置: 緑 = 検出中 (線は向き) / 赤 = ロスト中 (最後の位置)
 </div>
 <script>
 function post(p) { fetch(p, { method: "POST" }).catch(() => {}); }
@@ -64,11 +70,20 @@ setInterval(() => {
     { x: axis("+x","-x"), y: axis("+y","-y"), z: axis("+z","-z") }) }).catch(() => {});
 }, 100);
 
+// --- カメラ画像 (MJPEG)。画像が届いている間だけ繋ぐ (止まったら外し、戻ったら繋ぎ直す) ---
+const cam = document.getElementById("cam");
+function setCamera(on) {
+  if (on === !cam.hidden) return;
+  cam.hidden = !on;
+  if (on) cam.src = "/camera?" + Date.now(); else cam.removeAttribute("src");
+}
+
 // --- 状態ポーリング + 描画 ---
 async function poll() {
   let st;
   try { st = await (await fetch("/state")).json(); }
-  catch (e) { document.getElementById("status").textContent = "接続なし"; return; }
+  catch (e) { document.getElementById("status").textContent = "接続なし"; setCamera(false); return; }
+  setCamera(!!st.camera);
   if (!st.tcp) { document.getElementById("status").textContent = "tcp_state 待ち…"; return; }
 
   trail.push([st.tcp[0], st.tcp[1]]);
@@ -82,7 +97,9 @@ async function poll() {
   document.getElementById("b_goal").disabled = !st.recording;
   document.getElementById("b_abort").disabled = !st.recording;
   document.getElementById("recinfo").innerHTML = st.recording
-    ? `<span class="on">● 記録中 ${st.n_samples} サンプル</span> / 保存済み ${st.episodes}`
+    ? `<span class="on">● 記録中 ${st.n_samples} サンプル`
+      + (st.n_images ? ` / 画像 ${st.n_images} 枚${st.image_full ? " (上限で停止)" : ""}` : "")
+      + `</span> / 保存済み ${st.episodes}`
     : `保存済み ${st.episodes} エピソード`;
 
   cx.clearRect(0, 0, cv.width, cv.height);

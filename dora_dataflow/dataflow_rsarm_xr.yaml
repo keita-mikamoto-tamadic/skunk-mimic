@@ -38,7 +38,7 @@ nodes:
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
-      tick: dora/timer/millis/3
+      tick: dora/timer/millis/2
       motor_commands: rsarm_controller/motor_commands
     outputs:
       - motor_status
@@ -76,7 +76,13 @@ nodes:
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
       motor_status: device_control_manager/motor_status
+      motor_commands:                 # 記録用の関節指令角 (最新の 1 個だけあればよい)
+        source: rsarm_controller/motor_commands
+        queue_size: 1
       box_pose: realsense_box/box_pose
+      image:                          # ページにカメラ画像を出し、記録中は demo_NNN_image.npz に保存する
+        source: realsense_camera/image
+        queue_size: 1
     outputs:
       - drive_command
       - home_command
@@ -87,7 +93,7 @@ nodes:
     path: ../src/python/run_node.bash
     args: realsense_camera/realsense_camera.py
     inputs:
-      tick: dora/timer/millis/20
+      tick: dora/timer/millis/5
     outputs:
       - image
       - depth
@@ -100,7 +106,7 @@ nodes:
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
-      tick: dora/timer/millis/33
+      tick: dora/timer/millis/20
       image:
         source: realsense_camera/image
         queue_size: 1
