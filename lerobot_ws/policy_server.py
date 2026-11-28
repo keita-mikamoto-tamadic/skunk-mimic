@@ -1,13 +1,14 @@
 """Serve a trained LeRobot policy to a process that cannot import LeRobot: Isaac Lab's il_play.py, to run it in the
-simulated push task.
+simulated push task, and the dora node rsarm_policy, to run it on the real robot.
 
     cd lerobot_ws
     uv run policy_server.py outputs/run_20261123_181150_dp                    # the last checkpoint
     uv run policy_server.py outputs/run_20261123_181150_dp/checkpoints/010000
     # then, in the Isaac Lab container:
     isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127.0.0.1 --starts area
+    # or, on the real robot: dora_dataflow/dataflow_rsarm_policy.yaml (src/python/rsarm_policy)
 
-The wire format and the client (RemoteRunner) are rsarm_sim/tasks/il_push/remote.py. One client at a time; it stays
+The wire format and the sim's client (RemoteRunner) are rsarm_sim/tasks/il_push/remote.py. One client at a time; it stays
 up for the next one until Ctrl-C. Listens on 127.0.0.1 only unless ``--host`` says otherwise (the container shares
 the host's network).
 """
@@ -34,10 +35,12 @@ def main():
 
     policy = il_push.Policy(args.policy, args.device)
     cfg = policy.cfg
-    info = {"n_obs_steps": cfg.n_obs_steps, "n_action_steps": cfg.n_action_steps,
-            "obs_dim": il_push.module("data").OBS_DIM, "name": str(policy.dir), "demos": policy.demos()}
+    info = {"n_obs_steps": cfg.n_obs_steps, "n_action_steps": cfg.n_action_steps, "max_steps": policy.max_steps,
+            "obs_dim": il_push.module("data").OBS_DIM, "name": str(policy.dir), "demos": policy.demos(),
+            "image": policy.image}
     print(f"[server] {policy.dir}: {len(info['demos'])} demos, {cfg.n_action_steps} of {cfg.horizon} steps executed, "
-          f"{cfg.noise_scheduler_type} {cfg.num_inference_steps or cfg.num_train_timesteps} steps")
+          f"{cfg.noise_scheduler_type} {cfg.num_inference_steps or cfg.num_train_timesteps} steps"
+          + (f", camera image {policy.image['width']}x{policy.image['height']}" if policy.image else ""))
 
     with socket.create_server((args.host, args.port)) as server:
         print(f"[server] listening on {args.host}:{args.port}", flush=True)
@@ -49,13 +52,15 @@ def main():
                 remote.send(conn, info)
                 try:
                     while True:
-                        _, obs = remote.recv(conn)
+                        header, obs = remote.recv(conn)
                         start = time.perf_counter()
-                        remote.send(conn, {}, policy.chunk(obs))
+                        remote.send(conn, {}, policy.chunk(obs, header.get("steps"), header.get("image")))
                         spent += time.perf_counter() - start
                         requests, chunks = requests + 1, chunks + len(obs)
                 except ConnectionError:
                     pass
+                except ValueError as e:  # e.g. il_play.py asking a policy trained on images, without images
+                    print(f"[server] {peer[0]}: {e}", flush=True)
             if requests:
                 print(f"[server] {peer[0]}: {chunks} chunks in {requests} requests, "
                       f"{spent / requests * 1e3:.1f} ms per request", flush=True)

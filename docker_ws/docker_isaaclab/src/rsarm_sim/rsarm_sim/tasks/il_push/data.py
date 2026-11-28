@@ -79,7 +79,8 @@ def tcp_fk(joint_pos: np.ndarray) -> np.ndarray:
 
 def load_demo(path: str | Path, horizon: int = HORIZON) -> dict:
     """One demo as 50 Hz samples: ``obs`` (N, OBS_DIM), ``chunk`` (N, horizon, 2), ``goal`` (N, 3), ``box`` (N, 4),
-    ``tail`` (N,) bool: the steps after the goal's last move (the push is over).
+    ``tail`` (N,) bool: the steps after the goal's last move (the push is over), ``t`` (N,) the samples' times
+    in the recording [s] (the clock of the demo's image file).
 
     ``arm_target`` is nan where the demo has no joint_cmd (recorded before it was added).
     """
@@ -128,7 +129,7 @@ def load_demo(path: str | Path, horizon: int = HORIZON) -> dict:
     padded = np.vstack([goal[:, :2], np.repeat(goal[-1:, :2], horizon, axis=0)])
     steps = np.arange(len(goal))[:, None] + np.arange(1, horizon + 1)[None, :]
     chunk = padded[steps] - goal[:, None, :2]
-    return {"obs": obs, "chunk": chunk, "goal": goal, "box": box, "tail": tail, "path": str(path)}
+    return {"obs": obs, "chunk": chunk, "goal": goal, "box": box, "tail": tail, "t": t[index], "path": str(path)}
 
 
 def find_demos(paths: list[str]) -> list[Path]:

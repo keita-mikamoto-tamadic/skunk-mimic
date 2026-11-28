@@ -4,11 +4,15 @@ socket, il_play.py runs it through :class:`RemoteRunner`. Needs numpy and torch 
 for the wire format.
 
 Wire format, both ways: 4 bytes (big endian) header length, a JSON header, then the float32 payload if the header
-has a ``shape``.
+has a ``shape``, then the uint8 payload if it has an ``image_shape``.
 
-    server -> client on connect   {"n_obs_steps", "n_action_steps", "obs_dim", "name", "demos": [...]}
+    server -> client on connect   {"n_obs_steps", "n_action_steps", "max_steps", "obs_dim", "name", "demos": [...],
+                                   "image": null or {"width", "height", "source": [width, height]}}
     client -> server              {"shape": [N, n_obs_steps, obs_dim]}     the last observations of N envs, oldest first
-    server -> client              {"shape": [N, n_action_steps, 2]}        tcp goal x, y of the next steps, robot frame [m]
+                                  optional "steps": how many steps to return (up to max_steps; default n_action_steps)
+                                  for a policy with an "image": "image_shape": [N, n_obs_steps, height, width, 3],
+                                  the camera images of those steps, RGB (lerobot_ws/il_push.py scale_image)
+    server -> client              {"shape": [N, steps, 2]}                 tcp goal x, y of the next steps, robot frame [m]
 
 The observation is data.py's vector. The goals are absolute (lerobot_ws/il_push.py says why), not the MLP's
 displacement from the goal now. The server keeps nothing between requests: which env is where in its chunk and what
@@ -26,12 +30,16 @@ import numpy as np
 DEFAULT_PORT = 8797
 
 
-def send(sock: socket.socket, header: dict, array: np.ndarray | None = None) -> None:
+def send(sock: socket.socket, header: dict, array: np.ndarray | None = None, image: np.ndarray | None = None) -> None:
     payload = b""
     if array is not None:
         array = np.ascontiguousarray(array, dtype=np.float32)
         header = {**header, "shape": list(array.shape)}
         payload = array.tobytes()
+    if image is not None:
+        image = np.ascontiguousarray(image, dtype=np.uint8)
+        header = {**header, "image_shape": list(image.shape)}
+        payload += image.tobytes()
     head = json.dumps(header).encode()
     sock.sendall(struct.pack(">I", len(head)) + head + payload)
 
@@ -48,11 +56,16 @@ def _read(sock: socket.socket, size: int) -> bytes:
 
 
 def recv(sock: socket.socket) -> tuple[dict, np.ndarray | None]:
+    """The header and the float32 payload (None without one). A uint8 payload is put in the header as "image"."""
     header = json.loads(_read(sock, struct.unpack(">I", _read(sock, 4))[0]))
-    if "shape" not in header:
-        return header, None
-    shape = tuple(header["shape"])
-    return header, np.frombuffer(_read(sock, int(np.prod(shape)) * 4), dtype=np.float32).reshape(shape)
+    array = None
+    if "shape" in header:
+        shape = tuple(header["shape"])
+        array = np.frombuffer(_read(sock, int(np.prod(shape)) * 4), dtype=np.float32).reshape(shape)
+    if "image_shape" in header:
+        shape = tuple(header["image_shape"])
+        header["image"] = np.frombuffer(_read(sock, int(np.prod(shape))), dtype=np.uint8).reshape(shape)
+    return header, array
 
 
 def address(text: str) -> tuple[str, int]:

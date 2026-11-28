@@ -1,0 +1,85 @@
+# RSARM × Isaac Sim × 学習した押し方策: dataflow_rsarm_policy.yaml のデバイス側をシムにしたもの
+#
+#   rsarm_policy ──policy_command──▶ rsarm_controller ──motor_commands──▶ isaac_sim
+#        ▲ motor_status / tcp_state / box_pose (シムの真値)
+#
+# 実機と同じ rsarm_controller (IK・クランプ・補間) と rsarm_policy を通すので、実機に繋ぐ前の確認に使う
+# (il_play.py は Isaac Lab の中の IK で動かすので、この経路は通らない)。箱の位置は isaac_sim の真値。
+#
+# 起動:
+#   1) cd lerobot_ws && uv run policy_server.py outputs/<学習結果>
+#   2) dora up && dora start dora_dataflow/dataflow_rsarm_policy_isaac.yaml
+#   3) コンテナ: cd /workspace/isaaclab_ws/src/rsarm_sim && isaaclab -p scripts/view_rsarm.py \
+#          --bridge dora --engine newton_mjwarp --viz newton_gl \
+#          --dora_axes shoulder_pitch,shoulder_roll,shoulder_yaw,elbow_pitch
+#   4) http://<host>:8798/ の 開始 / 停止。rsarm_web_input (http://<host>:8795/) の ⌂初期姿勢 で
+#      アームが初期姿勢へ戻り、箱がランダムな位置へ移る (方策を停止してから押す)
+_unstable_debug:
+  enable_debug_inspection: true
+
+nodes:
+
+  - id: rsarm_controller
+    path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+      # GUI (foctive_robot_gui) 無し: 起動時に SERVO_ON → READY STEP1/2 → RUN(run) を自動で進める
+      RSARM_AUTO_RUN: "1"
+    inputs:
+      motor_status: isaac_sim/motor_status
+      drive_command: rsarm_web_input/drive_command
+      home_command: rsarm_web_input/home_command
+      policy_command: rsarm_policy/policy_command
+    outputs:
+      - motor_commands
+      - tcp_state
+
+  # docker_isaaclab 内で view_rsarm.py --bridge dora として手動起動 (dynamic)
+  - id: isaac_sim
+    path: dynamic
+    inputs:
+      motor_commands: rsarm_controller/motor_commands
+      home_command: rsarm_web_input/home_command   # 箱をランダム位置へリセット (シムのみ)
+    outputs:
+      - motor_status
+      - box_pose
+
+  # ブラウザ GUI (キー入力 → drive_command / TCP XY プロット)。http://<host>:8795/
+  - id: rsarm_web_input
+    path: ../src/python/run_node.bash
+    args: rsarm_web_input/rsarm_web_input.py
+    inputs:
+      tick: dora/timer/millis/20
+      tcp_state: rsarm_controller/tcp_state
+      motor_status: isaac_sim/motor_status
+      motor_commands:                 # 記録用の関節指令角 (最新の 1 個だけあればよい)
+        source: rsarm_controller/motor_commands
+        queue_size: 1
+      box_pose: isaac_sim/box_pose
+    outputs:
+      - drive_command
+      - home_command
+
+  # 学習した押し方策の実行 (操作ページ http://<host>:8798/ の 開始 / 停止)。方策そのものは
+  # lerobot_ws/policy_server.py が持ち、開始を押したときに繋ぐ (サーバーが無くても dataflow は止まらない)
+  - id: rsarm_policy
+    path: ../src/python/run_node.bash
+    args: rsarm_policy/rsarm_policy.py
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      tick:                           # 方策の周期 = デモの 50 Hz (rsarm_controller の RSARM_POLICY_DT と同じ値)
+        source: dora/timer/millis/20
+        queue_size: 1
+      tcp_state:
+        source: rsarm_controller/tcp_state
+        queue_size: 1
+      motor_status: isaac_sim/motor_status
+      motor_commands:
+        source: rsarm_controller/motor_commands
+        queue_size: 1
+      box_pose:
+        source: isaac_sim/box_pose
+        queue_size: 1
+    outputs:
+      - policy_command

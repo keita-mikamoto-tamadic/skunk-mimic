@@ -58,26 +58,31 @@ def main():
     if policy.max_steps < AHEAD:
         raise SystemExit(f"[eval] the policy predicts {policy.max_steps} steps ahead, the measure needs {AHEAD}")
 
-    obs, chunk, use, history = [], [], [], []
+    obs, chunk, use, history, images = [], [], [], [], []
     for path in val:
         demo = data.load_demo(il_push.RSARM_SIM / path)
         keep = slice(0, None, args.every)
         # the observation history a running policy has: the steps before, the first step repeated at the start
         past = np.maximum(np.arange(len(demo["obs"]))[:, None] + np.arange(1 - cfg.n_obs_steps, 1)[None, :], 0)
         history.append(demo["obs"][past][keep])
+        if policy.image:
+            images.append(il_push.demo_images(demo, (policy.image["width"], policy.image["height"]))[0][past[keep]])
         obs.append(demo["obs"][keep])
         chunk.append(demo["chunk"][keep])
         use.append(((np.linalg.norm(demo["chunk"][:, -1], axis=1) > 0.0005) | demo["tail"])[keep])
     obs, chunk, use, history = np.concatenate(obs), np.concatenate(chunk), np.concatenate(use), np.concatenate(history)
+    images = np.concatenate(images) if images else None
     goal_now = obs[:, data.obs_slice("tcp_pos")][:, :2] + obs[:, data.obs_slice("tcp_goal")][:, :2]
 
     def predict(index: np.ndarray) -> np.ndarray:
         """Goals of the next steps relative to the goal now (the MLP's chunk), (len(index), AHEAD, 2) [m]."""
-        return policy.chunk(history[index], AHEAD) - goal_now[index, None, :]
+        return (policy.chunk(history[index], AHEAD, None if images is None else images[index])
+                - goal_now[index, None, :])
 
     draws = []
     for _ in range(args.samples):
-        draws.append(np.concatenate([predict(i) for i in np.array_split(np.arange(len(obs)), len(obs) // 2048 + 1)]))
+        batch = 2048 if images is None else 128
+        draws.append(np.concatenate([predict(i) for i in np.array_split(np.arange(len(obs)), len(obs) // batch + 1)]))
     err = np.stack([errors_mm(d, chunk) for d in draws])  # (samples, N, 2)
 
     rows = {"no motion": errors_mm(np.zeros_like(chunk), chunk),

@@ -63,7 +63,7 @@ class RsarmSimApp(SimApp):
         box = self.scene["blue_box"]
         pose = torch.tensor([[float(root[0]) + x, float(root[1]) + y,
                               TABLE_TOP_Z + BLUE_BOX_SIZE / 2,
-                              math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]],
+                              0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)]],   # (x, y, z, w)
                             device=box.device)
         box.write_root_pose_to_sim(pose)
         box.write_root_velocity_to_sim(torch.zeros(1, 6, device=box.device))
@@ -78,7 +78,7 @@ class RsarmSimApp(SimApp):
         # ロボット基底座標 (ロボットは world で無回転とみなす — RSARM_CFG は回転させない)
         p = (self.scene["blue_box"].data.root_pos_w.torch[0]
              - self.robot.data.root_pos_w.torch[0])
-        qw, qx, qy, qz = self.scene["blue_box"].data.root_quat_w.torch[0].tolist()
+        qx, qy, qz, qw = self.scene["blue_box"].data.root_quat_w.torch[0].tolist()
         yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
         self.bridge.send_output("box_pose", self._box_fmt.pack(
             timestamp=self.sim_time, x=float(p[0]), y=float(p[1]), z=float(p[2]),

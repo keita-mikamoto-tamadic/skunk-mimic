@@ -5,6 +5,7 @@
  *                     ◀──arm_status───┘          ◀──motor_status──┘
  *   rsarm_web_input ──drive_command / home_command──▶ (RUN の run mode のみ有効)
  *   xr_input        ──tcp_command──▶                 (同上)
+ *   rsarm_policy    ──policy_command──▶              (同上。学習した方策)
  *
  * motor_status 駆動 (デバイス側の周期 = 3 ms)。補間軌道は全てここで tick ごとに作る
  * (GUI は操作を送るだけ、モータ側のプロファイルにも任せない)。
@@ -21,8 +22,8 @@
  *           kp_scale / kd_scale、無ければ 1.0 / 0.5) へ
  *           RSARM_READY_RAMP_TIME [s] で線形に変える。完了で初期姿勢遷移完了 (RUN 可、設定 scale = 既定値)
  *   RUN   : mode で中身が変わる (mode は RUN 以外で切替)
- *           run   : drive_command (速度積分) / tcp_command (XR クラッチ、絶対位置) で TCP ゴールを
- *                   動かし、frame_ik (Pinocchio 減衰付き LS, 毎周期 1 反復) で関節目標にする。
+ *           run   : drive_command (速度積分) / tcp_command (XR クラッチ、絶対位置) /
+ *                   policy_command (方策、1 周期後のゴール) で TCP ゴールを動かし、frame_ik (Pinocchio 減衰付き LS, 毎周期 1 反復) で関節目標にする。
  *                   home_command で現在の指令から initial_position へ interpolation_time で戻る
  *           debug : 軸ごとの目標 (SET_TARGET) へ最小ジャーク (5 次多項式) 軌道で移動。目標変更時は
  *                   現在の位置・速度・加速度から再計画するので途中で変えても連続。FF トルク付き
@@ -44,6 +45,7 @@
  *   RSARM_Y_MAX            TCP ゴールの y 上限 [m] (既定 0.1。支柱側へ行かせない)
  *   RSARM_Y_MIN            TCP ゴールの y 下限 [m] (既定 -0.25)
  *   RSARM_XR_OMEGA         XR 絶対指令をならす 2 次フィルタの角周波数 [rad/s] (既定 30 = 遅れ約 60 ms)
+ *   RSARM_POLICY_DT        policy_command の周期 [s] (既定 0.02 = rsarm_policy の tick)
  *   RSARM_MAX_ACC          キーテレオペのゴール速度の加速度上限 [m/s²] (既定 0.5)
  *   RSARM_ELBOW_MIN        許容する肘の最伸展角 [rad] (既定 -0.35、0 = 伸び切り)
  *   RSARM_Z_MIN            TCP 高さの下限 [m] (既定 -0.265 = テーブル天板 -0.290 + 25 mm)
@@ -76,6 +78,7 @@ namespace {
 constexpr const char* kInputMotorStatus = "motor_status";
 constexpr const char* kInputDriveCommand = "drive_command";
 constexpr const char* kInputTcpCommand = "tcp_command";    // XR クラッチテレオペ (絶対位置)
+constexpr const char* kInputPolicyCommand = "policy_command";  // 方策 (1 周期後の TCP ゴール)
 constexpr const char* kInputHomeCommand = "home_command";  // GUI の初期姿勢ボタン (再ホーミング)
 constexpr const char* kInputArmCommand = "arm_command";    // foctive_robot_gui の操作 (ArmCommand)
 constexpr const char* kOutputMotorCommands = "motor_commands";
@@ -218,6 +221,8 @@ int main() {
   const double max_acc = EnvDouble("RSARM_MAX_ACC", 0.5);
   // XR の絶対指令をならす 2 次フィルタの角周波数 [rad/s] (大きいほど遅れが小さく、ならしが弱い)
   const double xr_omega = EnvDouble("RSARM_XR_OMEGA", 30.0);
+  // policy_command の周期 [s]。方策の指令は「1 周期後に TCP ゴールがある位置」
+  const double policy_dt = EnvDouble("RSARM_POLICY_DT", 0.02);
   const double elbow_min = EnvDouble("RSARM_ELBOW_MIN", -0.35);
   const double z_min = EnvDouble("RSARM_Z_MIN", -0.265);
   // TCP ゴールの y 上限 [m]。これより +y 側 (テーブルの支柱側) へ行くと肘が支柱のキープアウトに
@@ -307,6 +312,10 @@ int main() {
   bool tcp_cmd_engaged = false;
   bool xr_prev = false;          // 前周期に XR 指令が有効だったか (離した瞬間の検出)
   double tcp_cmd_rx_time = -1.0;
+  // 方策: engaged の間は policy_cmd へ向けてゴールを進める (XR の次に優先、drive より優先)
+  Eigen::Vector3d policy_cmd = Eigen::Vector3d::Zero();
+  bool policy_engaged = false;
+  double policy_rx_time = -1.0;
   double last_status_time = -1.0;
   long status_count = 0;
 
@@ -385,6 +394,8 @@ int main() {
     drive_rx_time = -1.0;
     tcp_cmd_rx_time = -1.0;
     tcp_cmd_engaged = false;
+    policy_rx_time = -1.0;
+    policy_engaged = false;
     state = State::RUN;
     std::cout << "rsarm_controller: RUN ("
               << (mode == kModeDebug ? "debug" : mode == kModeSin ? "debug-sin" : "run")
@@ -588,6 +599,13 @@ int main() {
       tcp_cmd_rx_time = NowSec();
       continue;
     }
+    if (id == kInputPolicyCommand) {
+      const auto& pc = ZeroCopyReceiveStruct<TcpCommand>(arr);
+      policy_cmd << pc.x, pc.y, pc.z;
+      policy_engaged = pc.engaged != 0;
+      policy_rx_time = NowSec();
+      continue;
+    }
     if (id == kInputHomeCommand) {
       // run mode の RUN 中のみ: 今の指令から initial_position へ戻る
       if (state == State::RUN && mode == kModeRun && !homing) {
@@ -741,10 +759,20 @@ int main() {
           const Eigen::Vector3d goal_start = goal;
           const bool xr_active = tcp_cmd_engaged &&
               tcp_cmd_rx_time > 0.0 && now - tcp_cmd_rx_time < kTcpCmdTimeout;
-          // XR のクラッチを離したらその場で止める (デッドマン。速度を持ち越して惰行させない)
-          if (xr_prev && !xr_active) goal_vel.setZero();
-          xr_prev = xr_active;
-          if (xr_active) {
+          const bool policy_active = !xr_active && policy_engaged &&
+              policy_rx_time > 0.0 && now - policy_rx_time < kTcpCmdTimeout;
+          // XR のクラッチを離したら (方策が止まったら) その場で止める (デッドマン。速度を持ち越して惰行させない)
+          if (xr_prev && !(xr_active || policy_active)) goal_vel.setZero();
+          xr_prev = xr_active || policy_active;
+          if (policy_active) {
+            // 方策の指令 = 1 周期 (policy_dt) 後のゴール。受信から policy_dt 後に着くよう等速で進める
+            // (周期の間の補間はここで行う。デモのゴールは XR のフィルタを通った後の値なので、
+            // 方策の出力を XR と同じフィルタに通すと二重に遅れる)。速度は max_vel で制限
+            const double remain = policy_rx_time + policy_dt - now;
+            goal_vel = (policy_cmd - goal) / std::max({remain, dt, 1e-3});
+            if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
+            goal += goal_vel * dt;
+          } else if (xr_active) {
             // XR の絶対指令は 60 Hz 程度でしか更新されない。そのまま追うと 3 ms の制御周期では
             // 「1 周期で跳んで数周期止まる」階段になり、速度指令 (kd 項の基準) が毎回跳ねる。
             // 臨界減衰の 2 次フィルタでゴールを指令へ寄せ、速度を連続にする (遅れ ≈ 2/ω)。
