@@ -36,6 +36,10 @@ ref/
 # IL デモ収録 (teleop_rsarm.py の Web 記録 GUI が書く npz)
 docker_ws/docker_isaaclab/src/*/data/
 
+# LeRobot 用に変換したデモと学習結果 (lerobot_ws/convert_demos.py / train_diffusion.bash が書く)
+lerobot_ws/datasets/
+lerobot_ws/outputs/
+
 # SysID 記録・フィット結果 (sysid/<robot>/data/。scripts は追跡する)
 sysid/*/data/
 sysid/data/

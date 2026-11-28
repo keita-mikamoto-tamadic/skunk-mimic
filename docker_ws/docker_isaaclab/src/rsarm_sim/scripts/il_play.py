@@ -6,6 +6,8 @@
     isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py real10 --num_envs 4 --viz newton_gl
     # replay a real demo's commands from its box start (how far the sim is from the real robot)
     isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --replay data/demos/run_X/demo_011.npz
+    # a LeRobot policy (diffusion), served from its own environment by lerobot_ws/policy_server.py
+    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127.0.0.1 --starts area
 
 ``policy``: a folder name under data/il_push or a path to policy.pt. ``--save`` writes the tcp / goal / box paths
 (robot frame) of every env to an npz.
@@ -24,6 +26,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("policy", nargs="?", help="folder under data/il_push, or a policy.pt")
     parser.add_argument("--replay", help="a real demo_NNN.npz to replay instead of running a policy")
+    parser.add_argument("--remote", metavar="HOST[:PORT]",
+                        help="run the policy lerobot_ws/policy_server.py serves instead (tasks/il_push/remote.py)")
     parser.add_argument("--task", default="Rsarm-Push-Box-IL")
     parser.add_argument("--num_envs", type=int, default=64)
     parser.add_argument("--episodes", type=int, default=128,
@@ -31,15 +35,16 @@ def main():
     parser.add_argument("--decay", type=float, default=0.5, help="weight of older predictions per step of age")
     parser.add_argument("--execute", type=int, default=0,
                         help="follow each predicted chunk for this many steps before predicting again "
-                             "(0: predict every step and average the predictions, --decay)")
+                             "(0: predict every step and average the predictions, --decay; with --remote, 0: as "
+                             "many steps as the policy was trained to execute)")
     parser.add_argument("--starts", choices=["demos", "area"], default="demos",
                         help="box starts: within 2 cm of where the policy's demos start, or anywhere in their area")
     parser.add_argument("--save", help="npz to write the paths to")
     parser.add_argument("--seed", type=int, default=0)
     add_launcher_args(parser)
     args = parser.parse_args()
-    if bool(args.policy) == bool(args.replay):
-        parser.error("give a policy or --replay")
+    if bool(args.policy) + bool(args.replay) + bool(args.remote) != 1:
+        parser.error("give a policy, --replay or --remote")
 
     with launch_simulation(PhysicsCfg(), args):
         import gymnasium as gym
@@ -50,22 +55,26 @@ def main():
         from isaaclab_tasks.utils import parse_env_cfg
         from rsarm_sim.robots import BLUE_BOX_SIZE, TABLE_TOP_Z
         from rsarm_sim.tasks.il_push import mdp as il
+        from rsarm_sim.tasks.il_push import remote
         from rsarm_sim.tasks.il_push.data import GOAL_XY, HZ, load_demo, obs_slice
         from rsarm_sim.tasks.il_push.policy import ChunkPolicy, ChunkRunner
 
         env_cfg = parse_env_cfg(args.task, device=args.device, num_envs=1 if args.replay else args.num_envs)
         env_cfg.seed = args.seed
-        ckpt_path = None
+        ckpt_path, server, demo_files = None, None, []
         if args.policy:
             ckpt_path = Path(args.policy)
             if not ckpt_path.is_file():
                 ckpt_path = DATA / "il_push" / args.policy / "policy.pt"
             info = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)["info"]
-            if args.starts == "demos":
-                demo_files = [DATA.parent / p for p in info["demos_train"] + info["demos_val"]]
-                starts = [tuple(float(v) for v in load_demo(p)["box"][0, :2]) for p in demo_files]
-                env_cfg.events.reset_box.params = {"starts": starts}
-                print(f"[il_play] box starts: within 2 cm of the {len(starts)} demos' starts")
+            demo_files = info["demos_train"] + info["demos_val"]
+        if args.remote:
+            server = remote.connect(args.remote)  # (socket, what the server says about its policy)
+            demo_files = server[1]["demos"]
+        if demo_files and args.starts == "demos":
+            starts = [tuple(float(v) for v in load_demo(DATA.parent / p)["box"][0, :2]) for p in demo_files]
+            env_cfg.events.reset_box.params = {"starts": starts}
+            print(f"[il_play] box starts: within 2 cm of the {len(starts)} demos' starts")
         if args.replay:
             env_cfg.terminations = None  # the demo runs to its end
             env_cfg.episode_length_s = 1.0e6
@@ -126,10 +135,14 @@ def main():
             print(f"[il_play]   final box to goal [mm]: real {np.linalg.norm(real_box[-1] - GOAL_XY) * 1e3:.0f}, "
                   f"sim {np.linalg.norm(sim_box[-1] - GOAL_XY) * 1e3:.0f}")
         else:
-            path = ckpt_path
-            policy, ckpt = ChunkPolicy.load(str(path), device)
-            runner = ChunkRunner(policy, n, args.decay, args.execute)
-            print(f"[il_play] {path}: observation {ckpt['terms']}, chunk {ckpt['horizon']} steps")
+            if server:
+                runner = remote.RemoteRunner(*server, n, device, args.execute)
+                print(f"[il_play] {args.remote}: {server[1]['name']}, {runner.execute} of "
+                      f"{server[1]['n_action_steps']} steps of a chunk followed")
+            else:
+                policy, ckpt = ChunkPolicy.load(str(ckpt_path), device)
+                runner = ChunkRunner(policy, n, args.decay, args.execute)
+                print(f"[il_play] {ckpt_path}: observation {ckpt['terms']}, chunk {ckpt['horizon']} steps")
             obs = obs["policy"]
             reasons = {name: 0 for name in env.termination_manager.active_terms}
             finished, final_mm, lengths, moved_mm = 0, [], [], []
