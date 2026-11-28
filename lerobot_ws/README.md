@@ -34,6 +34,22 @@ isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127
 
 `datasets/` と `outputs/` は git で無視している。何も外部に送らない (Hugging Face への push 無し、trackio 無効)。
 
+### git で管理している方策 (`outputs/champ/`)
+
+残すと決めた方策だけ `outputs/champ/<名前>/` に置いて git で管理する。重み (`*.safetensors`) は 100 MB を超えるので
+Git LFS (取得する側も `git lfs install` が要る。入れていないと重みの代わりに数行のテキストが置かれる)。
+データセットは管理しないので、方策が読む `demos.json` (観測の項・画像の大きさ・使ったデモの一覧) を隣に置いてある。
+
+```bash
+uv run policy_server.py outputs/champ/push80_img_dp
+```
+
+| 名前 | 中身 |
+|---|---|
+| `push80_img_dp` | 画像版 (`--image 320x180`)、80 デモ中 70 本で学習 (10 本は取り置き)、40000 ステップ目の EMA の重み |
+
+置き方: `checkpoints/<ステップ>/pretrained_model_ema/` と `datasets/<名前>/demos.json` を `outputs/champ/<名前>/` へコピーする。
+
 ## データの対応
 
 デモの読み込みは MLP 版と同じ `rsarm_sim/tasks/il_push/data.py` の `load_demo` を通す (50 Hz、押している区間に

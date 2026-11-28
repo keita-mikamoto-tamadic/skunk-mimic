@@ -133,7 +133,9 @@ class Policy:
         self.dir = checkpoint_dir(path)
         self.train_cfg = json.loads((self.dir / "train_config.json").read_text())
         self.dataset_root = Path(__file__).resolve().parent / self.train_cfg["dataset"]["root"]
-        self.split = json.loads((self.dataset_root / "demos.json").read_text())
+        # a policy kept without its dataset (outputs/champ/) has the dataset's demos.json beside its folder
+        kept = self.dir.parent / "demos.json"
+        self.split = json.loads((kept if kept.is_file() else self.dataset_root / "demos.json").read_text())
         self.state_terms = self.split.get("state_terms", LEGACY_STATE_TERMS)
         self.env_terms = self.split.get("env_terms", ENV_TERMS)
         self.image = self.split.get("image")

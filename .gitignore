@@ -38,7 +38,9 @@ docker_ws/docker_isaaclab/src/*/data/
 
 # LeRobot 用に変換したデモと学習結果 (lerobot_ws/convert_demos.py / train_diffusion.bash が書く)
 lerobot_ws/datasets/
-lerobot_ws/outputs/
+lerobot_ws/outputs/*
+# 残すと決めた方策だけ git で管理する (重みは Git LFS。lerobot_ws/README.md)
+!lerobot_ws/outputs/champ/
 
 # SysID 記録・フィット結果 (sysid/<robot>/data/。scripts は追跡する)
 sysid/*/data/

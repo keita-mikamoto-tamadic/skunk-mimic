@@ -1,0 +1,1 @@
+lerobot_ws/outputs/champ/**/model.safetensors filter=lfs diff=lfs merge=lfs -text
