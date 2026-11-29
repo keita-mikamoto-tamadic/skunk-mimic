@@ -1,7 +1,8 @@
-"""MDP of the imitation-learning push task: the push task's scene and action (tasks/push) seen through what the
-real robot records (data.py), so that a policy cloned from real demos runs here unchanged.
+"""MDP of the imitation-learning push task: the push task's scene and action (tasks/push) seen through the
+observation of the real robot's demos (the push task of the repo's shared definitions, src/python/lib/il/tasks/
+push.py), so that a policy cloned from real demos runs here unchanged.
 
-No goal in the observation: every demo ends at the same place (data.GOAL_XY), which the success term checks.
+No goal in the observation: every demo ends at the same place (GOAL_XY), which the success term checks.
 """
 
 from __future__ import annotations
@@ -22,7 +23,13 @@ from isaaclab.utils import configclass
 from rsarm_sim.robots import BLUE_BOX_SIZE, TABLE_TOP_Z
 from rsarm_sim.tasks.push import mdp as push
 
-from .data import GOAL_XY, OBS_TERMS, START_X, START_Y
+from . import shared  # noqa: F401  (lib.il on the path)
+from lib.il.tasks import push as il_task
+
+# the task as the real robot's pipeline defines it: observation terms (and their order), where the demos end and
+# where their boxes start
+OBS_TERMS = il_task.TASK.obs_terms
+GOAL_XY, START_X, START_Y = il_task.GOAL_XY, il_task.START_X, il_task.START_Y
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -37,7 +44,7 @@ SPAWN_MIN_TCP_DISTANCE = BLUE_BOX_SIZE / 2 * 2**0.5 + push.TCP_RADIUS + 0.005
 TCP_START_XY = (0.199, -0.045)  # tcp of the default pose
 
 
-# ---- observations (the terms of data.OBS_TERMS not already in tasks/push) -------------------------------------------
+# ---- observations (the terms of OBS_TERMS not already in tasks/push) ------------------------------------------------
 
 
 def box_xy(env: ManagerBasedRLEnv) -> torch.Tensor:
@@ -56,7 +63,7 @@ class ObservationsCfg:
 
     @configclass
     class PolicyCfg(ObsGroup):
-        # the order of data.OBS_TERMS (checked below)
+        # the order of OBS_TERMS (checked below)
         joint_pos = ObsTerm(func=mdp.joint_pos_rel)
         joint_vel = ObsTerm(func=mdp.joint_vel_rel)
         arm_target = ObsTerm(func=push.arm_target_rel)
@@ -73,7 +80,7 @@ class ObservationsCfg:
 
 
 _fields = [name for name in vars(ObservationsCfg.PolicyCfg()) if name in OBS_TERMS]
-assert _fields == list(OBS_TERMS), f"observation order {_fields} != data.OBS_TERMS {list(OBS_TERMS)}"
+assert _fields == list(OBS_TERMS), f"observation order {_fields} != the task's {list(OBS_TERMS)}"
 
 
 # ---- events ---------------------------------------------------------------------------------------------------------
@@ -87,7 +94,7 @@ def reset_box_like_demos(
     tries: int = 32,
 ) -> None:
     """Place the box where the demos start, any yaw, at rest, clear of the goal and of the tcp: anywhere in
-    data.START_X x START_Y, or with ``starts`` (box xy of recorded demos) within ``jitter`` [m] of one of them (the
+    START_X x START_Y, or with ``starts`` (box xy of recorded demos) within ``jitter`` [m] of one of them (the
     demos do not cover the whole rectangle). An env whose every try fails (practically never) keeps the default."""
     ids = torch.arange(env.num_envs, device=env.device)
     if isinstance(env_ids, slice):  # the first reset passes a slice

@@ -16,8 +16,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-REPO = Path(__file__).resolve().parents[3]
-DEMO_ROOT = REPO / "docker_ws/docker_isaaclab/src/rsarm_sim/data/demos"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.il import demo as demo_io  # デモのファイルの形式
+
+DEMO_ROOT = demo_io.demo_root()
 
 
 def latest() -> Path:
@@ -34,8 +36,8 @@ def main():
     args = ap.parse_args()
 
     path = Path(args.file) if args.file else latest()
-    im = np.load(path)
-    t, jpeg, off = im["t"], im["jpeg"], im["offset"]
+    images = demo_io.DemoImages(path)
+    im, t, jpeg = images.fields, images.t, images.fields["jpeg"]
     n = len(t)
     fps = (n - 1) / (t[-1] - t[0]) if n > 1 else 30.0
     print(f"{path}\n  {n} 枚, {im['width']}x{im['height']}, JPEG 品質 {im['quality']}, "
@@ -48,12 +50,12 @@ def main():
 
     # 対になる関節側の記録 (あれば箱位置を重ねる)
     demo = path.with_name(path.name.replace("_image.npz", ".npz"))
-    rec = np.load(demo) if demo.is_file() else None
+    rec = demo_io.read_demo(demo) if demo.is_file() else None
     if rec is not None:
         print(f"  {demo.name}: {len(rec['t'])} サンプル, {rec['t'][0]:.2f}〜{rec['t'][-1]:.2f} s")
 
     def frame(i: int) -> np.ndarray:
-        img = cv2.imdecode(jpeg[off[i]:off[i + 1]], cv2.IMREAD_COLOR)
+        img = images.bgr(i)
         text = f"{i + 1}/{n}  t={t[i]:.2f}s"
         if rec is not None:
             k = min(int(np.searchsorted(rec["t"], t[i])), len(rec["t"]) - 1)

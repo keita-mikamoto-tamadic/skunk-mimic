@@ -83,3 +83,12 @@ view_* / check_* / sysid_* はシミュレーション側の道具なので各�
 `../../src/data_format` (AxisRef / AxisAct の正本 JSON) が `/workspace/skunk_data_format` に
 読み取り専用でマウントされる。dora は skunk-mimic の採用コミット (docs/dora-upgrade.md) と
 同一のものをイメージ内でソースビルドしている — バージョンが揃わないと register できない。
+
+## 学習パイプラインの共有定義 (lib.il)
+
+`../../src/python/lib/il` (模倣学習のタスク定義・デモのファイルの形式・方策サーバーとの通信形式) が
+`/workspace/skunk_python/lib/il` に読み取り専用でマウントされる。`rsarm_sim/tasks/il_push/shared.py` が
+`/workspace/skunk_python` を sys.path に足し (環境変数 `SKUNK_PYTHON` で別の場所を指定できる)、IL 用のタスク
+(`Rsarm-Push-Box-IL`) と `scripts/il_play.py` が `lib.il` として import する。ロボット側のノードと `lerobot_ws` も
+同じファイルを使うので、定義は 1 つだけ。マウントを足す前に作ったコンテナでは import に失敗するので、
+`docker compose up -d` で作り直す。使い方は `lerobot_ws/README.md`。

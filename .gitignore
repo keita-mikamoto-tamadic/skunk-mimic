@@ -33,7 +33,7 @@ _work/
 # Reference / external repos (not part of this project)
 ref/
 
-# IL デモ収録 (teleop_rsarm.py の Web 記録 GUI が書く npz)
+# IL のデモ (src/python/rsarm_web_input が書く npz。rsarm_sim/data/demos/) とシムの実行結果
 docker_ws/docker_isaaclab/src/*/data/
 
 # LeRobot 用に変換したデモと学習結果 (lerobot_ws/convert_demos.py / train_diffusion.bash が書く)

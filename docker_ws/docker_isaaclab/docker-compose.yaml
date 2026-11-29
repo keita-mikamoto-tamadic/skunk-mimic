@@ -80,6 +80,9 @@ services:
       - ../../robot_file:/workspace/robot_file
       # skunk-mimic's dora struct definitions (AxisRef / AxisAct), read by the dora bridge
       - ../../src/data_format:/workspace/skunk_data_format:ro
+      # skunk-mimic's shared imitation-learning definitions (task, demo files, policy-server wire format), imported
+      # by rsarm_sim as lib.il (rsarm_sim/tasks/il_push/shared.py puts /workspace/skunk_python on sys.path)
+      - ../../src/python/lib/il:/workspace/skunk_python/lib/il:ro
       # X11
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
 

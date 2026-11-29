@@ -7,6 +7,23 @@ RSARM の箱押しデモ (`rsarm_web_input` が書く `demo_NNN.npz`) を [LeRob
 Isaac Lab のコンテナとは別の uv 環境にしてある。LeRobot 0.7.0 は numpy < 2.3 / pandas < 3.0 を要求し、
 Isaac Lab の venv (numpy 2.5 / pandas 3.0) に入れると Isaac Lab 側が壊れるため。学習に Isaac Sim は要らない。
 
+## 全体の流れと、どこに何があるか
+
+| 段階 | 担当 | 次の段階へ渡すもの |
+|---|---|---|
+| 収録 | `src/python/rsarm_web_input` (dora ノード) | `demo_NNN.npz` / `demo_NNN_image.npz` (ロボットの生の信号。タスクを知らない) |
+| タスク定義 | `src/python/lib/il/tasks/push.py` | 観測の項と順序、行動の成分、周期、切り詰め、`policy_command` への対応 |
+| 変換・学習 | ここ (`convert_demos.py`、`train_diffusion.bash`) | LeRobot データセット + `demos.json` (その方策が何を読み、何を出すかの記録) |
+| 配信 | ここ (`policy_server.py`) | ソケットの通信形式 (`src/python/lib/il/protocol.py`) |
+| 実行 (実機) | `src/python/rsarm_policy` (dora ノード) | `policy_command` → `rsarm_controller` |
+| 実行 (シム) | `rsarm_sim` の `scripts/il_play.py` | 同じ通信形式・同じタスク定義 |
+
+タスクの定義・デモのファイルの形式・通信形式は `src/python/lib/il/` に 1 つだけあり、ロボット側のノード、
+このワークスペース、Isaac Lab のコンテナの 3 つが同じものを import する (中身の説明は各ファイルの冒頭)。
+ここに残っているのは LeRobot に固有のもの: データセットへの変換、学習、方策の読み込み (`policy.py`)、配信。
+
+`cd src/python && .venv/bin/python -m lib.il.selftest` で共有部分の自己テストが走る (データ不要)。
+
 ## セットアップ
 
 ```bash
@@ -17,7 +34,7 @@ cd lerobot_ws && uv sync      # torch を含む (約 6 GB)
 
 ```bash
 cd lerobot_ws
-# 1. デモ → LeRobot データセット (datasets/<run 名>/)。引数は il_train.py と同じ (rsarm_sim からの相対パス)
+# 1. デモ → LeRobot データセット (datasets/<run 名>/)。引数は run フォルダかデモのファイル (rsarm_sim からの相対パス)
 uv run convert_demos.py data/demos/run_20261123_181150
 # 2. 学習 (outputs/<run 名>_dp/。20000 ステップで約 30 分 / RTX 3080)
 ./train_diffusion.bash run_20261123_181150
@@ -28,9 +45,8 @@ isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127
 ```
 
 採点は `il_play.py` の出力そのまま: 適当な位置 (`--starts area` = デモの箱の初期位置の範囲内) に置いた箱を
-ゴールのどれだけ近くまで押せたか (成功率、最終距離の中央値、30 mm / 60 mm 以内の割合)。MLP の方策
-(同じ観測で学習したもの: `il_train.py ... --drop joint_pos joint_vel arm_target`) と同じ条件で比べられる。`--num_envs 4 --viz newton_gl` で目視できる。
-途中のチェックポイントは `outputs/<名前>/checkpoints/010000` のように指定する。
+ゴールのどれだけ近くまで押せたか (成功率、最終距離の中央値、30 mm / 60 mm 以内の割合)。
+`--num_envs 4 --viz newton_gl` で目視できる。途中のチェックポイントは `outputs/<名前>/checkpoints/010000` のように指定する。
 
 `datasets/` と `outputs/` は git で無視している。何も外部に送らない (Hugging Face への push 無し、trackio 無効)。
 
@@ -38,7 +54,8 @@ isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127
 
 残すと決めた方策だけ `outputs/champ/<名前>/` に置いて git で管理する。重み (`*.safetensors`) は 100 MB を超えるので
 Git LFS (取得する側も `git lfs install` が要る。入れていないと重みの代わりに数行のテキストが置かれる)。
-データセットは管理しないので、方策が読む `demos.json` (観測の項・画像の大きさ・使ったデモの一覧) を隣に置いてある。
+データセットは管理しないので、方策が読む `demos.json` (タスク・観測の項・行動の成分・画像の大きさ・使ったデモの一覧) を
+隣に置いてある。
 
 ```bash
 uv run policy_server.py outputs/champ/push80_img_dp
@@ -52,10 +69,10 @@ uv run policy_server.py outputs/champ/push80_img_dp
 
 ## データの対応
 
-デモの読み込みは MLP 版と同じ `rsarm_sim/tasks/il_push/data.py` の `load_demo` を通す (50 Hz、押している区間に
-切り詰め)。1 デモ = 1 エピソード。`il_push.py` が `data.py` を Isaac Lab 無しで読み込む。
+デモの読み込みは `src/python/lib/il/demo.py` の `load_demo` を通す (50 Hz、押している区間に切り詰め)。
+1 デモ = 1 エピソード。観測の項と行動は、タスクの定義 `src/python/lib/il/tasks/push.py` が決める。
 
-| LeRobot のキー | 次元 | 中身 (`data.py` の観測の項) |
+| LeRobot のキー | 次元 | 中身 (タスクの観測の項) |
 |---|---|---|
 | `observation.state` | 6 | `tcp_pos` 3、`tcp_goal` 3 |
 | `observation.environment_state` | 4 | `box_xy` 2、`box_yaw4` 2 |
@@ -66,13 +83,14 @@ uv run policy_server.py outputs/champ/push80_img_dp
   デモの範囲の外に出る)。関節角を読む方策はシムでは学習していない入力を受けることになり、成功率は関節ありで
   16 %、無しで 45 % だった (50 デモ、64 エピソード)。使った項は `datasets/<名前>/demos.json` の `state_terms` に
   記録され、配信時もそれに従う (記録の無い古いデータセットは関節ありの 18 次元として扱う)。
-- MLP 版の出力は「今の目標からの変位」だが、LeRobot は 1 フレームに 1 つの action を持ち、その並びがチャンクに
-  なるので、絶対値で持っている。今の目標は観測の `tcp_pos + tcp_goal` なので、引き算 1 回で相互に変換できる。
+- 行動は絶対値で持つ。LeRobot は 1 フレームに 1 つの action を持ち、その並びがチャンクになるので、
+  「チャンクの先頭からの変位」は表せない。今の目標は観測の `tcp_pos + tcp_goal` なので、変位とは引き算 1 回で
+  相互に変換できる。
 - 全デモを学習に使う (箱の初期位置を机全体に散らして収録しているので、抜くと穴が空く)。
-  `--val-every 5` を付けると `il_train.py` と同じ 5 本に 1 本を取り置く (`eval_offline.py` 用)。
+  `--val-every 5` を付けると 5 本に 1 本を取り置く (`eval_offline.py` 用)。
   エピソードと元のデモの対応は `datasets/<名前>/demos.json`。
-- 操作者が途中で止まっているステップは捨てていない (`il_train.py` は既定で捨てる)。エピソードは 1 本の時系列
-  なので、間を抜くと誰も実演していない動きがチャンクにできるため。
+- 操作者が途中で止まっているステップは捨てていない。エピソードは 1 本の時系列なので、間を抜くと誰も実演して
+  いない動きがチャンクにできるため。
 
 ## 箱の位置の代わりにカメラ画像を使う
 
@@ -95,7 +113,7 @@ uv run policy_server.py outputs/push80_img_dp
 - 画像は 30 Hz、ステップは 50 Hz。各ステップには、その時刻までに届いた最新の画像を入れる (同じ画像が続くことがある)。
 - 動画ではなく画像のまま保存する (80 デモで 1.8 GB)。動画の圧縮を挟むと、学習した画像と実行時にカメラから来る
   画像が違ってしまうため。
-- 実行時の縮小 (`rsarm_policy`) は変換と同じ関数 (`il_push.scale_image`) を通す。
+- 実行時の縮小 (`rsarm_policy`) は変換と同じ関数 (`lib.il.image.scale_image`) を通す。
 - **シムでは動かせない。** `il_play.py` と `dataflow_rsarm_policy_isaac.yaml` は箱の位置を渡すだけで、カメラ画像が
   無い。確認できるのは `eval_offline.py` (取り置いたデモでの誤差) と実機だけ。
 - 画像には AprilCube のタグが写っている。タグの無い箱にはそのまま使えない。
@@ -106,39 +124,70 @@ uv run policy_server.py outputs/push80_img_dp
 **LeRobot の Diffusion Policy は既定で `observation.environment_state` を正規化しない** (正規化の対応表に
 `ENV` が無い)。箱の位置がメートルのまま入るので、対応表に `ENV` を足している。
 
+方策の種類は Diffusion Policy だけ (`policy.py` の読み込みと `train_diffusion.bash` はそれ専用)。
+
 ## 実機で動かす
 
 `dora_dataflow/dataflow_rsarm_policy.yaml` (= `dataflow_rsarm.yaml` + `src/python/rsarm_policy`)。起動の順番は
 YAML の先頭に書いてある。方策サーバーは上の手順 3 と同じものを使う。
 
 ```bash
-uv run policy_server.py outputs/push80_dp                       # 端末 A
+uv run policy_server.py outputs/champ/push80_img_dp             # 端末 A
 dora up && dora start dora_dataflow/dataflow_rsarm_policy.yaml  # 端末 B (リポジトリのルートで)
 # foctive_robot_gui (:8790) で RUN (run mode) にしてから、http://<host>:8798/ の 開始 / 停止
 ```
 
 - `rsarm_policy` は 20 ms ごとにデモと同じ観測を組み立て、方策が出した「1 周期後の TCP ゴール」を
   `policy_command` で `rsarm_controller` へ送る。周期の間の補間・クランプ・IK はコントローラが行う。
+  どのタスクの方策か・何を読むかはサーバーが言うので、ノード側に方策ごとの設定は無い。
 - 推論は 1 回 30 ms 前後で 1 周期を超えるので、別スレッドで問い合わせ、応答が届くまでに過ぎたステップ
   (2〜3 個) は計画の先頭から捨てる。シムの `il_play.py` は遅れ無しで先頭から使うので、ここだけ条件が違う。
 - 実機に繋ぐ前の確認は `dataflow_rsarm_policy_isaac.yaml` (デバイス側だけシム。同じコントローラと
   `rsarm_policy` を通る)。
 
+### 学習したときと実行するときで違う点 (分かっているもの)
+
+観測を作る関数は変換と実行で同じだが、その入力には次の違いがある。
+
+- 関節速度の平均と、各信号を取る時刻: 学習は記録の時刻の 1/50 s ごと、実行は dora の tick。tick は 1 個しか
+  溜めないので、落ちると観測の履歴の間隔が広がる。
+- 画像: 学習は JPEG (品質 85) を通ったもの、実行は生フレーム。
+- 箱: 学習は検出前が nan・見失い中は最後の値、実行は検出前が 0・`RSARM_POLICY_BOX_TIMEOUT` 秒見失うと停止。
+- `arm_target` (関節の項を読む古い方策だけ): RCM を入れる前に取ったデモは `rsarm_controller` の指令、
+  今は RCM を通った指令 (1 tick 後)。
+- シムの観測は Isaac の値から作る (速度は瞬時値、TCP は剛体の位置)。
+
 ## 別プロセスで動かす仕組み
 
 LeRobot は Isaac Lab の venv に入らないので、方策は `policy_server.py` がこちらの環境で動かし、ソケットで配る。
-通信の形式とシム側のクライアント (`RemoteRunner`) は `rsarm_sim/tasks/il_push/remote.py` (numpy と torch だけ)。
-サーバーは「直近の観測 → 次の 8 ステップ (要求に `steps` があればその数) の TCP 目標」を返すだけで状態を持たない。どの環境がチャンクの何歩目
-かはクライアントが持つので、環境ごとにリセットの時刻がずれていてよい。
+通信の形式は `src/python/lib/il/protocol.py`、シム側のクライアント (`RemoteRunner`) は
+`rsarm_sim/tasks/il_push/runner.py`、実機側は `src/python/rsarm_policy/client.py`。
+サーバーは接続時に方策のこと (タスク、読む観測の項、行動の成分、画像の大きさ、使ったデモ) を伝え、あとは
+「直近の観測 → 次の 8 ステップ (要求に `steps` があればその数) の行動」を返すだけで状態を持たない。どの環境が
+チャンクの何歩目かはクライアントが持つので、環境ごとにリセットの時刻がずれていてよい。
 
 ## 取り置いたデモでの誤差 (補助)
 
-`convert_demos.py --val-every N` で取り置いたデモがあるときは、`eval_offline.py <出力フォルダ> --mlp <名前>` で
-予測の誤差を見られる。`il_train.py` と同じ尺度 (予測した目標とデモの目標の距離 [mm]、次のステップ / 20 ステップ先) を
-出す。`--mlp` を付けたときの MLP の「without pauses」の列は、その方策の `train.json` の `val_mm` と一致する
-(採点が同じであることの確認になる)。
+`convert_demos.py --val-every N` で取り置いたデモがあるときは、`eval_offline.py <出力フォルダ>` で予測の誤差を
+見られる: 予測した目標とデモの目標の距離 [mm] (次のステップ / 20 ステップ先)。全ステップと、操作者が途中で
+止まっているステップを除いたものの 2 列を出す。
 
 Diffusion Policy は「ありそうな続き」の 1 つを引くので、1 回引いたときの平均誤差と、8 回引いたうち最も近い
-ものの誤差の 2 つを出す。MLP は続きの真ん中を答えるので平均誤差では有利だが、真ん中を通るデモが無い場面
-(右からも左からも押せる等) ではそれが悪い答えになる。この違いはここでの誤差では測れず、実際に動かして
-成功率で比べる必要がある (上のシムでの採点)。
+ものの誤差の 2 つを出す。右からも左からも押せるような場面では、平均誤差が大きくても方策は正しいことがある。
+実際の良し悪しは動かして成功率で比べる (上のシムでの採点)。
+
+## タスクを足す・行動の成分を増やす
+
+- **別のタスク**: `src/python/lib/il/tasks/<名前>.py` に `Task` を作り (`push.py` が見本。`task.py` の一覧を埋める)、
+  `tasks/__init__.py` に登録する。`convert_demos.py --task <名前>` で変換すると `demos.json` にタスクが書かれ、
+  サーバーと実行ノードはそれに従う。シムで動かすには、そのタスクの Isaac の環境 (`rsarm_sim/tasks/`) が別に要る
+  (`il_play.py` の箱の初期位置と採点は push のもの)。
+- **行動の成分**: `push.py` の `action` に成分を足す (例: `goal_z`)。データセットの列・通信の次元・
+  `policy_command` への対応は成分の名前から決まる。xy だけで学習した方策は、`demos.json` に成分が記録されて
+  いるのでそのまま動く (出さない z は作業高さ)。グリッパなど `TcpCommand` に無いものは、データ形式と
+  `rsarm_controller` の変更が先に要る。
+
+## MLP 版について
+
+以前あった MLP の方策 (`il_train.py`、`il_play.py <名前>`、`eval_offline.py --mlp`) は削除した。学習済みの結果
+(`rsarm_sim/data/il_push/*/policy.pt`) は残してあるが、今のコードでは動かせない。最後に動くコミットは `b6520da`。

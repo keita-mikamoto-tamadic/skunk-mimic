@@ -12,7 +12,7 @@
 #   normalization_mapping  LeRobot の既定には ENV が無く、observation.environment_state (箱の位置) が
 #                          正規化されないまま入る。ENV を足している
 #   horizon 24 / n_action_steps 8   50 Hz で 0.48 秒先まで出し、0.16 秒ごとに出し直す
-#                                   (horizon は 8 の倍数。MLP 版の 20 ステップ先を含む長さ)
+#                                   (horizon は 8 の倍数。eval_offline.py が見る 20 ステップ先を含む長さ)
 #   down_dims [256,512,1024]        低次元入力向けの小さい U-Net (既定は画像向けでこの 4 倍)
 #   DDIM 10 ステップ               推論を 50 Hz の実行に間に合わせる (学習は DDPM と同じ)
 #   ema warmup                      重みの移動平均 (pretrained_model_ema/ に出る。評価はこちらを使う)

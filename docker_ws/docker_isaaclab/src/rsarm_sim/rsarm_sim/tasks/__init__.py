@@ -8,8 +8,8 @@ With Isaac Lab's RL CLI, register them through the external callback:
 Tasks: Rsarm-Push-Box (push the blue box over the table to a target point with the tcp sphere; actions: a tcp
 goal, Newton IK, Newton physics), Rsarm-Push-Box-PhysX (the same on PhysX, differential IK),
 Rsarm-Push-Box-Joint (Newton, interpolated joint targets as actions), Rsarm-Push-Box-IL (the push scene and
-action with the observation of the real robot's demos, for policies cloned from them: scripts/il_train.py and
-il_play.py).
+action with the observation of the real robot's demos, for policies cloned from them: scripts/il_play.py runs the
+ones lerobot_ws/policy_server.py serves).
 """
 
 from . import il_push, push  # noqa: F401  (registers the tasks)

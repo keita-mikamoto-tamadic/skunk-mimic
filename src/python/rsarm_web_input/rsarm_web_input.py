@@ -3,7 +3,7 @@
     ブラウザ (キー入力/XY プロット/記録ボタン) ⇄ 本ノード ──drive_command──▶ rsarm_controller
     rsarm_controller ──tcp_state──▶ 本ノード (TCP 実測/目標/作業球 — 幾何の正本はコントローラ)
     DCM / isaac_sim ──motor_status──▶ 本ノード (記録用の関節状態)
-    rsarm_controller ──motor_commands──▶ 本ノード (記録用の関節指令角)
+    robot_control_manager ──motor_commands──▶ 本ノード (記録用の関節指令角)
     isaac_sim / realsense_box ──box_pose──▶ 本ノード (箱位置: シム真値 or RealSense 推定)
     本ノード ──home_command──▶ rsarm_controller (初期姿勢ボタン → 再ホーミング)
     realsense_camera ──image──▶ 本ノード (配線してあれば、ページにカメラ画像を出し、記録中は保存もする)
@@ -14,24 +14,18 @@ dataflow に run_node.bash 経由で spawn される (dataflow_rsarm*.yaml)。�
 (forward=x, yaw=y, height=z の読み替え) を送出する。ブラウザが 300 ms 黙ったら 0
 (rsarm_controller 側にも同じ 300 ms ガードがあるので二重に安全)。
 
-記録 (teleop_rsarm.py の記録 GUI の dora 版): ●スタート → ■ゴール(保存) / ✕破棄。
+記録: ●スタート → ■ゴール(保存) / ✕破棄。保存するファイル (demo_NNN.npz と demo_NNN_image.npz) の形式は
+src/python/lib/il/demo.py にあり、読む側 (lerobot_ws の変換など) と同じ定義を使う。
 motor_status イベントごとに 1 サンプル: t, joint_pos, joint_vel + 最新の joint_cmd/tcp/goal/drive/box。
 joint_cmd は関節の位置指令 [rad] (motor_commands の ref_val)。その実測値を測った時点でモータが
 保持していた指令 = 1 周期前に送られたもの。motor_commands を配線していない dataflow では nan。
 tcp は指令角の FK で goal と同じ値 (実測の TCP が要るなら joint_pos から FK で求める)。
 box は BoxPose [x,y,z,yaw] (box_valid=0 の間は直前値のまま。未受信なら nan)。
-⌂初期姿勢は home_command を送り、rsarm_controller が servo on 時と同じ補間で
-initial_position へ戻る (記録中なら破棄)。箱の位置はブリッジが出していないので未記録
-(Isaac 側 teleop_rsarm.py の npz と違い box なし。action の代わりに goal を保存)。
+⌂初期姿勢は home_command を送り、rsarm_controller が初期姿勢へ戻す (記録中なら破棄)。
 
 画像の記録 (image 入力を配線した dataflow のみ): ●スタート〜■ゴールの間に届いた画像を縮小して
-JPEG にし、demo_NNN.npz と同じ時刻軸で demo_NNN_image.npz に保存する (✕破棄・⌂初期姿勢では捨てる):
-    t       (N,)   各画像の時刻 [s] — demo_NNN.npz の t と同じ原点
-    jpeg    (M,)   全画像の JPEG バイト列を連結したもの (uint8)
-    offset  (N+1,) i 枚目 = jpeg[offset[i]:offset[i+1]] → cv2.imdecode(..., cv2.IMREAD_COLOR) で BGR
-    width, height, quality, fx, fy, cx, cy, distortion (保存サイズに換算した内部パラメータ)
-    truncated      1 = 上限に達して途中で画像の保存を打ち切った (関節などの記録は続く)
-1 デモの画像が RSARM_DEMO_IMAGE_MAX_MB を超えたら、以降の画像は保存しない。
+JPEG にし、demo_NNN.npz と同じ時刻軸で demo_NNN_image.npz に保存する (✕破棄・⌂初期姿勢では捨てる)。
+1 デモの画像が RSARM_DEMO_IMAGE_MAX_MB を超えたら、以降の画像は保存しない (関節などの記録は続く)。
 
 カメラ画像の表示 (image 入力を配線した dataflow のみ): ページの右側に、保存と同じ大きさ・品質の画像を
 GET /camera (MJPEG) で流す。箱の推定位置を重ねる (表示だけ。保存する画像には描かない):
@@ -68,6 +62,7 @@ from dora import Node
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, unpack_axis_ref  # 自動生成
 from lib.command_data_format import DriveCommand, pack_drive_command  # 自動生成
+from lib.il import demo as demo_io
 from lib.image_msg import decode_image, intrinsics_of
 from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
 from lib.webgui import GuiHandler, serve
@@ -252,17 +247,12 @@ class ImageRecorder:
             self._gen += 1
             n = len(self.t)
             if n > 0:
-                extra = {}
+                k = None
                 if self.intrinsics:
                     k = scale_intrinsics(self.intrinsics, self.size[0] / self.src_size[0],
                                          self.size[1] / self.src_size[1])
-                    extra = dict(fx=k["fx"], fy=k["fy"], cx=k["cx"], cy=k["cy"],
-                                 distortion=np.array(k["dist"]))
-                np.savez(path, t=np.array(self.t),
-                         jpeg=np.frombuffer(b"".join(self.jpeg), dtype=np.uint8),
-                         offset=np.cumsum([0] + [len(b) for b in self.jpeg]),
-                         width=self.size[0], height=self.size[1], quality=self.quality,
-                         truncated=np.uint8(self.full), **extra)
+                demo_io.write_demo_images(path, t=self.t, jpegs=self.jpeg, size=self.size,
+                                          quality=self.quality, truncated=self.full, intrinsics=k)
             info = (n, self.nbytes, self.dropped, self.full)
             self._reset()
         return info
@@ -330,9 +320,7 @@ def main():
                  retry_ports=9)
     node = Node("rsarm_web_input")
 
-    demo_root = Path(os.environ.get(
-        "RSARM_DEMO_DIR", REPO / "docker_ws/docker_isaaclab/src/rsarm_sim/data/demos"))
-    run_dir = demo_root / f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    run_dir = demo_io.demo_root() / f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     cfg_path = REPO / os.environ.get("ROBOT_CONFIG", "robot_config/rsarm_v0.json")
     joint_names = [a["name"] for a in json.loads(cfg_path.read_text())["axes"]]
     n_axes = len(joint_names)
@@ -360,14 +348,10 @@ def main():
             return
         run_dir.mkdir(parents=True, exist_ok=True)
         path = run_dir / f"demo_{episodes + 1:03d}.npz"
-        np.savez(path, t=np.array(rec["t"]),
-                 joint_pos=np.array(rec["qpos"]), joint_vel=np.array(rec["qvel"]),
-                 joint_cmd=np.array(rec["qcmd"]),
-                 tcp=np.array(rec["tcp"]), goal=np.array(rec["goal"]),
-                 drive=np.array(rec["drive"]), box=np.array(rec["box"]),
-                 box_valid=np.array(rec["box_valid"], dtype=np.uint8),
-                 joint_names=np.array(joint_names))
-        n_img, nbytes, dropped, full = images.save(run_dir / f"demo_{episodes + 1:03d}_image.npz")
+        demo_io.write_demo(path, t=rec["t"], joint_pos=rec["qpos"], joint_vel=rec["qvel"],
+                           joint_cmd=rec["qcmd"], tcp=rec["tcp"], goal=rec["goal"], drive=rec["drive"],
+                           box=rec["box"], box_valid=rec["box_valid"], joint_names=joint_names)
+        n_img, nbytes, dropped, full = images.save(demo_io.image_file(path))
         episodes += 1
         print(f"[rsarm_web_input] ■ 保存: {path.name} ({n} サンプル)"
               + (f" + 画像 {n_img} 枚 {nbytes / 1e6:.1f} MB"
