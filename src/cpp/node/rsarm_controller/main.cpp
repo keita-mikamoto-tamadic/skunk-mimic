@@ -1,33 +1,38 @@
 /**
- * rsarm_controller: RSARM の状態機械 + 補間 + TCP 直交空間テレオペ (RSARM 版の RCM)
+ * rsarm_controller: RSARM の RUN の中身 (TCP 直交空間テレオペ / debug / debug-sin) と重力補償
  *
- *   foctive_robot_gui ──arm_command──▶ rsarm_controller ──motor_commands──▶ DCM / isaac_sim
- *                     ◀──arm_status───┘          ◀──motor_status──┘
- *   rsarm_web_input ──drive_command / home_command──▶ (RUN の run mode のみ有効)
- *   xr_input        ──tcp_command──▶                 (同上)
- *   rsarm_policy    ──policy_command──▶              (同上。学習した方策)
+ *   foctive_robot_gui ──state_command──▶ robot_control_manager ──motor_commands──▶ DCM / isaac_sim
+ *                                              ▲ run_command  (RUN 中の指令)
+ *                                              ▲ ff_torque    (重力補償トルク)
+ *                                        rsarm_controller ◀── state_status / motor_commands (RCM)
+ *   foctive_robot_gui ──arm_command / gain_command──▶  〃   ◀── motor_status (DCM)
+ *   rsarm_web_input   ──drive_command / home_command──▶ (RUN の run mode のみ有効)
+ *   xr_input          ──tcp_command──▶                 (同上)
+ *   rsarm_policy      ──policy_command──▶              (同上。学習した方策)
  *
- * motor_status 駆動 (デバイス側の周期 = 3 ms)。補間軌道は全てここで tick ごとに作る
- * (GUI は操作を送るだけ、モータ側のプロファイルにも任せない)。
- * 指令は全状態で PURE_IMPEDANCE (FOCTIVE msg_bit 8: pos / vel / FF トルク + kp/kd scale を
- * ファームがそのまま使う。kd 項の基準 = 軌道の速度)。
+ * 状態 (OFF / STOP / READY / RUN)、サーボの入り切り、初期姿勢への移動 (READY)、フォルト処理は
+ * robot_control_manager (RCM) が持つ。このノードは RUN の動き方だけを持つ:
+ *   - RCM が RUN の間、run_command を出す。RCM がそれを motor_commands として通す
+ *     (PURE_IMPEDANCE = FOCTIVE msg_bit 8: pos / vel / FF トルク + kp/kd scale をファームがそのまま使う。
+ *      kd 項の基準 = 軌道の速度。モータ側のプロファイルを通さないので、補間軌道は全てここで作る)
+ *   - 常に ff_torque (重力補償トルク) を出す。RCM は自分で指令を作っている間 (STOP / READY) それを足す。
+ *     基準の位置は RCM の指令位置 (motor_commands)。サーボ OFF の軸は実測位置
+ * motor_status 駆動 (周期 = DCM の tick)。
  *
- * 状態 (State, enum_def):
- *   OFF   : 全軸 OFF。起動直後と fault 検出時 (ArmStatus.error=1)
- *   STOP  : その場で保持。OFF から入ると実測位置・設定 scale、READY/RUN から入ると
- *           その時点の指令位置と指令 scale を引き継ぐ (位置も硬さも跳ねない)
- *   READY : STEP1 (STOP から) kp_scale 0.3 / kd_scale 0.1 で指令位置から initial_position へ
- *           interpolation_time [s] の最小ジャーク補間 (始点・終点で速度・加速度 0)。到達後は同じ scale で保持
- *           STEP2 (STEP1 完了後) 初期姿勢のまま kp/kd scale を既定値 (robot_config の軸ごとの
- *           kp_scale / kd_scale、無ければ 1.0 / 0.5) へ
- *           RSARM_READY_RAMP_TIME [s] で線形に変える。完了で初期姿勢遷移完了 (RUN 可、設定 scale = 既定値)
- *   RUN   : mode で中身が変わる (mode は RUN 以外で切替)
- *           run   : drive_command (速度積分) / tcp_command (XR クラッチ、絶対位置) /
- *                   policy_command (方策、1 周期後のゴール) で TCP ゴールを動かし、frame_ik (Pinocchio 減衰付き LS, 毎周期 1 反復) で関節目標にする。
- *                   home_command で現在の指令から initial_position へ interpolation_time で戻る
- *           debug : 軸ごとの目標 (SET_TARGET) へ最小ジャーク (5 次多項式) 軌道で移動。目標変更時は
- *                   現在の位置・速度・加速度から再計画するので途中で変えても連続。FF トルク付き
- *   kp/kd scale (軸ごと、0.1 刻み 0..2) は READY 完了後・STOP・RUN で変更可。READY STEP1 で既定値 (robot_config) に戻る
+ * RUN に入るとき (state_status が RUN になった瞬間): RCM が保持している指令位置とゲインから始める
+ * (motor_commands から取る。最初の run_command がそこから離れていると RCM が通さない)。
+ *
+ * RUN の動き方 (mode。RUN 以外で切替):
+ *   run   : drive_command (速度積分) / tcp_command (XR クラッチ、絶対位置) /
+ *           policy_command (方策、1 周期後のゴール) で TCP ゴールを動かし、frame_ik (Pinocchio 減衰付き LS,
+ *           毎周期 1 反復) で関節目標にする。home_command で現在の指令から initial_position へ
+ *           interpolation_time で戻る
+ *   debug : 軸ごとの目標 (SET_TARGET) へ最小ジャーク (5 次多項式) 軌道で移動。目標変更時は
+ *           現在の位置・速度・加速度から再計画するので途中で変えても連続。FF トルク付き
+ *   debug-sin : 軸ごとのサイン波 (SIN_START / SIN_STOP)
+ *
+ * ゲイン (kp/kd scale): RUN に入るときは RCM が使っていた値。RUN 中は gain_command (AxisGain、0..2) で
+ * 変えられる (同じ gain_command を RCM も受けていて、STOP / READY 中はそちらが使う)。
  *
  * 作業空間の安全 (run mode):
  *   - 球面クランプ: 肩 3 軸の交点 P からの距離 |goal−P| <= r_max (肘の伸び切り防止、
@@ -35,13 +40,13 @@
  *   - z 床: goal.z >= RSARM_Z_MIN (テーブル天板 + 余裕)
  *   - drive_command が 300 ms 途絶したら速度 0 (dualsense 切断対策、stabilizer と同じ)
  *   - 肘キープアウト veto (config の keepout_boxes)
- * 共通: fault を見たら OFF (servo on で復帰可)。debug の目標は機械リミットにクランプ
+ * debug の目標は機械リミットにクランプ。RCM も run_command の位置を機械リミットに収める。
  *
  * 環境変数:
  *   ROBOT_CONFIG           robot_config JSON (既定 robot_config/rsarm_v0.json)。model_urdf 必須
  *   RSARM_TCP_FRAME        目標フレーム名 (既定 "tcp")
  *   RSARM_MAX_VEL          TCP 速度スケール [m/s] (既定 0.25)
- *   (重力補償の倍率は環境変数ではなく robot_config の grav_scale が初期値、GUI から変更: ArmCommand op=12)
+ *   (重力補償の倍率は環境変数ではなく robot_config の grav_scale が初期値、GUI から変更: ArmCommand SET_GRAV_SCALE)
  *   RSARM_Y_MAX            TCP ゴールの y 上限 [m] (既定 0.1。支柱側へ行かせない)
  *   RSARM_Y_MIN            TCP ゴールの y 下限 [m] (既定 -0.25)
  *   RSARM_XR_OMEGA         XR 絶対指令をならす 2 次フィルタの角周波数 [rad/s] (既定 30 = 遅れ約 60 ms)
@@ -49,10 +54,9 @@
  *   RSARM_MAX_ACC          キーテレオペのゴール速度の加速度上限 [m/s²] (既定 0.5)
  *   RSARM_ELBOW_MIN        許容する肘の最伸展角 [rad] (既定 -0.35、0 = 伸び切り)
  *   RSARM_Z_MIN            TCP 高さの下限 [m] (既定 -0.265 = テーブル天板 -0.290 + 25 mm)
- *   RSARM_READY_RAMP_TIME  READY STEP2 の所要 [s] (既定 3.0)
+ *   RSARM_KEEPOUT_MARGIN   キープアウト直方体のマージン [m] (既定 0.02)
+ *   RSARM_ELBOW_RADIUS     肘構造物の半径 [m] (既定 0.04。キープアウト判定で膨らませる)
  *   RSARM_DEBUG_MAX_VEL    debug 軌道のピーク速度上限 [rad/s] (既定 1.0、超えると所要時間を延長)
- *   RSARM_AUTO_RUN         1 = GUI 無しで起動時に SERVO_ON → STEP1 → STEP2 → RUN(run) を自動で進める
- *                          (arm_command を配線しない isaac 用 dataflow 向け)
  */
 #include <algorithm>
 #include <chrono>
@@ -76,12 +80,16 @@
 namespace {
 
 constexpr const char* kInputMotorStatus = "motor_status";
+constexpr const char* kInputStateStatus = "state_status";      // RCM の状態 (State 1 byte)
+constexpr const char* kInputMotorCommands = "motor_commands";  // RCM が出している指令 (位置とゲインの引き継ぎ用)
 constexpr const char* kInputDriveCommand = "drive_command";
 constexpr const char* kInputTcpCommand = "tcp_command";    // XR クラッチテレオペ (絶対位置)
 constexpr const char* kInputPolicyCommand = "policy_command";  // 方策 (1 周期後の TCP ゴール)
 constexpr const char* kInputHomeCommand = "home_command";  // GUI の初期姿勢ボタン (再ホーミング)
 constexpr const char* kInputArmCommand = "arm_command";    // foctive_robot_gui の操作 (ArmCommand)
-constexpr const char* kOutputMotorCommands = "motor_commands";
+constexpr const char* kInputGainCommand = "gain_command";  // 同 ゲイン (AxisGain[]。RCM と同じものを受ける)
+constexpr const char* kOutputRunCommand = "run_command";   // RUN 中の指令 → RCM
+constexpr const char* kOutputFfTorque = "ff_torque";       // 重力補償トルク → RCM (STOP / READY 用)
 constexpr const char* kOutputTcpState = "tcp_state";    // GUI 描画用 (約 100 Hz に間引き)
 constexpr const char* kOutputArmStatus = "arm_status";  // foctive_robot_gui 表示用 (~20 Hz)
 
@@ -91,21 +99,17 @@ constexpr double kMaxStep = 0.05;       // [rad] IK 1 反復のステップ上�
 constexpr double kElbowRelease = 0.005;  // [m] 肘がキープアウトからこれだけ離れたら「接触中」を解除
 constexpr double kMaxGoalLag = 0.01;    // [m] ゴールが指令 TCP より先行できる距離 (関節リミットで届かない分を溜めない)
 constexpr double kDtMax = 0.02;         // [s] dt クランプ (イベント欠落時の飛び防止)
-constexpr double kReadyKp = 0.3;        // READY STEP1 の kp_scale
-constexpr double kReadyKd = 0.1;        // READY STEP1 の kd_scale
-constexpr double kScaleMax = 2.0;       // GUI から設定できる kp/kd scale の上限
-constexpr double kGravScaleMax = 2.0;   // 同 重力補償の倍率の上限 (下限 0、0.01 刻み)
+constexpr double kScaleMax = 2.0;       // gain_command で設定できる kp/kd scale の上限 (RCM と同じ)
+constexpr double kGravScaleMax = 2.0;   // 重力補償の倍率の上限 (下限 0、0.01 刻み)
 constexpr double kMinMoveTime = 0.2;    // [s] debug 軌道の最短所要
 constexpr int kStatusDecim = 15;        // arm_status の間引き (motor_status 15 回に 1 回 ≈ 22 Hz)
 
 // ArmCommand.op
 enum ArmOp : uint8_t {
-  kOpServoOff = 1, kOpServoOn = 2, kOpStop = 3, kOpReadyStep1 = 4, kOpReadyStep2 = 5,
-  kOpRun = 6, kOpSetMode = 7, kOpSetGain = 8, kOpSetTarget = 9,
-  kOpSinStart = 10, kOpSinStop = 11, kOpSetGravScale = 12,
+  kOpSetMode = 1, kOpSetTarget = 2, kOpSinStart = 3, kOpSinStop = 4, kOpSetGravScale = 5,
 };
 enum Mode : uint8_t { kModeRun = 0, kModeDebug = 1, kModeSin = 2 };
-enum ArmError : uint8_t { kErrNone = 0, kErrFault = 1, kErrRejected = 2 };
+enum ArmError : uint8_t { kErrNone = 0, kErrRejected = 1 };
 
 double EnvDouble(const char* name, double def) {
   const char* v = std::getenv(name);
@@ -166,10 +170,6 @@ struct SinMotion {
   }
 };
 
-double RoundScale(double v) {
-  return std::round(std::clamp(v, 0.0, kScaleMax) * 10.0) / 10.0;
-}
-
 const char* StateName(State s) {
   switch (s) {
     case State::OFF:   return "OFF";
@@ -178,6 +178,16 @@ const char* StateName(State s) {
     case State::RUN:   return "RUN";
   }
   return "?";
+}
+
+const char* ModeName(uint8_t mode) {
+  return mode == kModeDebug ? "debug" : mode == kModeSin ? "debug-sin" : "run";
+}
+
+// payload の長さが構造体 1 個ぶんか (ZeroCopyReceiveStruct は長さを見ない)
+template <typename T>
+bool IsOne(const std::shared_ptr<arrow::UInt8Array>& arr) {
+  return static_cast<size_t>(arr->length()) == sizeof(T);
 }
 
 }  // namespace
@@ -235,9 +245,7 @@ int main() {
   // 肘構造物の半径 [m]。肘 (A400 原点) は FK で出る既知の点なので、
   // この半径で膨らませてキープアウト判定に加える (リンク胴体の近似保護)
   const double elbow_radius = EnvDouble("RSARM_ELBOW_RADIUS", 0.04);
-  const double ready_ramp_time = EnvDouble("RSARM_READY_RAMP_TIME", 3.0);
   const double debug_max_vel = EnvDouble("RSARM_DEBUG_MAX_VEL", 1.0);
-  const bool auto_run = EnvDouble("RSARM_AUTO_RUN", 0.0) != 0.0;
 
   // 作業空間の球: 肩 3 軸 (pitch@A100, roll@A200, yaw@A300) は 1 点 P で交わる球面肩
   // (P = (A100.x, A300.y, A100.z))。|tcp−P| は肘角だけの関数なので、肘を elbow_min 以上
@@ -259,44 +267,40 @@ int main() {
             << ik_cfg.frame << "'\n  P = (" << P.x() << ", " << P.y() << ", " << P.z()
             << "), L1 = " << L1 << ", L2 = " << L2 << " → r_max = " << r_max
             << " m (elbow_min " << elbow_min << ")\n  max_vel = " << max_vel
-            << " m/s, z_min = " << z_min << ", y = " << y_min << " .. " << y_max << ", READY " << config.interpolation_time
-            << " s + " << ready_ramp_time << " s" << (auto_run ? ", AUTO_RUN" : "") << std::endl;
+            << " m/s, z_min = " << z_min << ", y = " << y_min << " .. " << y_max << std::endl;
 
   // ---- 状態 ----
-  State state = State::OFF;
+  State state = State::OFF;      // RCM の状態 (state_status)。このノードは変えない
   uint8_t mode = kModeRun;
   uint8_t error = kErrNone;
-  int ready_stage = 0;          // 0 = READY 外, 1 = STEP1, 2 = STEP2
-  bool step1_done = false;
-  bool ready_done = false;
-  double stage_t = 0.0;         // 現在の READY 段の経過 [s] (motor_status の dt で進める)
-  bool auto_started = false;
   bool status_dirty = true;
 
-  bool have_status = false;
   Eigen::VectorXd meas = Eigen::VectorXd::Zero(n);    // 最新の実測位置
-  Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(n);   // 送信する位置指令
-  Eigen::VectorXd v_cmd = Eigen::VectorXd::Zero(n);   // 同 速度 (軌道の微分。FOCTIVE は pos 指定時に不使用)
+  // RUN 中: このノードが作っている位置指令。RUN 以外: 重力補償の基準にする位置
+  // (RCM の指令位置。サーボ OFF の軸は実測)
+  Eigen::VectorXd q_cmd = Eigen::VectorXd::Zero(n);
+  Eigen::VectorXd v_cmd = Eigen::VectorXd::Zero(n);   // 同 速度 (軌道の微分。kd 項の基準)
   Eigen::VectorXd a_cmd = Eigen::VectorXd::Zero(n);   // 同 加速度 (debug 軌道の再計画用)
-  Eigen::VectorXd ready_start = Eigen::VectorXd::Zero(n);
   Eigen::VectorXd init_pos(n);
   for (int i = 0; i < n; ++i) init_pos[i] = config.axes[i].initial_position;
-  // 既定 scale (robot_config の軸ごとの kp_scale / kd_scale): READY STEP2 の到達値、起動時の設定値
-  std::vector<double> kp_def(n), kd_def(n);
+  // RUN 中に送る kp/kd scale。RUN に入るとき RCM が使っていた値にし、gain_command で変える
+  std::vector<double> kp_set(n), kd_set(n);
   for (int i = 0; i < n; ++i) {
-    kp_def[i] = RoundScale(config.axes[i].kp_scale);
-    kd_def[i] = RoundScale(config.axes[i].kd_scale);
+    kp_set[i] = config.axes[i].kp_scale;
+    kd_set[i] = config.axes[i].kd_scale;
   }
-  std::vector<double> kp_set = kp_def, kd_set = kd_def;    // 設定 scale
-  std::vector<double> cmd_kp(n, 0.0), cmd_kd(n, 0.0);    // 送信中の scale
   std::vector<double> target(n, 0.0), torq_ff(n, 0.0);   // debug mode
   std::vector<Quintic> traj(n);
-  // 重力補償: 指令位置でのモデルの重力トルク × grav_scale を FF トルクに足す (全状態)。
+  // 重力補償: 指令位置でのモデルの重力トルク × grav_scale を FF トルクにする (全状態)。
   // 初期値は robot_config の grav_scale (無ければ 0 = なし)、GUI から変更可
   double grav_scale =
       std::round(std::clamp(config.grav_scale, 0.0, kGravScaleMax) * 100.0) / 100.0;
   Eigen::VectorXd grav_torq = Eigen::VectorXd::Zero(n);
   std::vector<SinMotion> sins(n);   // debug-sin mode
+
+  // RCM が出している指令 (motor_commands)。RUN に入るときの位置・ゲインと、RUN 以外の重力補償の基準
+  std::vector<AxisRef> rcm_cmd(n);
+  bool have_rcm_cmd = false;
 
   // run mode (テレオペ)
   bool homing = false;           // home_command による初期姿勢への再遷移 (traj の最小ジャーク)
@@ -320,62 +324,27 @@ int main() {
   long status_count = 0;
 
   std::vector<AxisRef> cmds(n);
-  auto send_all_off = [&]() {
-    for (auto& c : cmds) { c = AxisRef{}; c.motor_state = MotorState::OFF; }
-    ZeroCopySendStructArray(node, kOutputMotorCommands, cmds);
-  };
+  std::vector<AxisFeedforward> ff(n);
 
   auto clamp_lim = [&](int i, double v) {
     return std::clamp(v, config.axes[i].mech_lim_min, config.axes[i].mech_lim_max);
   };
 
-  // ---- 遷移 ----
-  auto clear_ready = [&]() {
-    ready_stage = 0;
-    step1_done = false;
-    ready_done = false;
-  };
-  auto enter_off = [&](uint8_t why) {
-    if (state != State::OFF) std::cout << "rsarm_controller: -> OFF" << std::endl;
-    state = State::OFF;
-    clear_ready();
-    homing = false;
-    for (auto& sm : sins) sm.active = false;
-    error = why;
-    status_dirty = true;
-  };
-  auto enter_stop = [&]() {
-    if (state == State::OFF) {
-      q_cmd = meas;
-      cmd_kp = kp_set;
-      cmd_kd = kd_set;
-    } else {
-      // 指令位置で止め、送っていた scale も設定値として引き継ぐ (READY 途中の 0.3 等から跳ねない)
-      kp_set = cmd_kp;
-      kd_set = cmd_kd;
-    }
-    v_cmd.setZero();
-    a_cmd.setZero();
-    for (auto& tr : traj) tr.active = false;
-    for (auto& sm : sins) sm.active = false;
-    homing = false;
-    state = State::STOP;
-    clear_ready();
-  };
-  auto enter_ready1 = [&]() {
-    ready_start = q_cmd;   // 指令は連続 (STOP の保持位置から)
-    stage_t = 0.0;
-    clear_ready();
-    ready_stage = 1;
-    kp_set = kp_def;
-    kd_set = kd_def;
-    state = State::READY;
-  };
-  auto enter_ready2 = [&]() {
-    stage_t = 0.0;
-    ready_stage = 2;
-  };
+  // ---- RUN の出入り (RCM の state_status に従う) ----
   auto enter_run = [&]() {
+    // RCM が保持している指令位置とゲインから始める (指令も硬さも跳ねない。最初の run_command が
+    // 保持位置から離れていると RCM は通さない)
+    if (have_rcm_cmd) {
+      for (int i = 0; i < n; ++i) {
+        if (rcm_cmd[i].motor_state == MotorState::OFF) continue;
+        q_cmd[i] = rcm_cmd[i].ref_val;
+        kp_set[i] = rcm_cmd[i].kp_scale;
+        kd_set[i] = rcm_cmd[i].kv_scale;
+      }
+    } else {
+      std::cerr << "rsarm_controller: motor_commands 未受信のまま RUN — 実測位置から始める "
+                   "(RCM の保持位置と離れていると RCM が run_command を通さない)" << std::endl;
+    }
     v_cmd.setZero();
     a_cmd.setZero();
     for (int i = 0; i < n; ++i) {
@@ -396,18 +365,60 @@ int main() {
     tcp_cmd_engaged = false;
     policy_rx_time = -1.0;
     policy_engaged = false;
-    state = State::RUN;
-    std::cout << "rsarm_controller: RUN ("
-              << (mode == kModeDebug ? "debug" : mode == kModeSin ? "debug-sin" : "run")
-              << "), tcp = (" << goal.x() << ", " << goal.y() << ", " << goal.z() << ")"
-              << std::endl;
+    std::cout << "rsarm_controller: RUN (" << ModeName(mode) << "), tcp = (" << goal.x() << ", "
+              << goal.y() << ", " << goal.z() << ")" << std::endl;
+  };
+  auto leave_run = [&]() {
+    v_cmd.setZero();
+    a_cmd.setZero();
+    goal_vel.setZero();
+    for (auto& tr : traj) tr.active = false;
+    for (auto& sm : sins) sm.active = false;
+    homing = false;
+  };
+  auto on_state = [&](State s) {
+    if (s == state) return;
+    const State old = state;
+    state = s;
+    std::cout << "rsarm_controller: RCM " << StateName(old) << " -> " << StateName(s) << std::endl;
+    if (s == State::RUN) enter_run();
+    else if (old == State::RUN) leave_run();
+    // 「直前の操作を受け付けなかった」表示は、状態が変わったら消す (状態の操作は RCM 宛てで
+    // このノードを通らないので、ここで消さないと次に arm_command が通るまで残り続ける)
+    error = kErrNone;
+    status_dirty = true;
+  };
+
+  auto reject = [&](const char* what, const char* why) {
+    error = kErrRejected;
+    status_dirty = true;
+    std::cout << "rsarm_controller: " << what << " を拒否: " << why << std::endl;
+  };
+
+  // gain_command: RUN 中に送る kp/kd scale を変える。RUN 以外は RCM が同じ gain_command を使う
+  // (RUN に入るときに RCM の値を引き継ぐ) ので、ここでは何もしない
+  auto handle_gain_command = [&](const std::vector<AxisGain>& gains) {
+    if (state != State::RUN) return;
+    for (const auto& g : gains) {
+      for (const double v : {g.kp_scale, g.kd_scale}) {
+        if (std::isnan(v)) continue;   // NaN = 変えない
+        if (!(v >= 0.0 && v <= kScaleMax)) return reject("gain_command", "scale は 0..2");
+      }
+    }
+    for (int i = 0; i < n; ++i) {
+      if (!std::isnan(gains[i].kp_scale)) kp_set[i] = gains[i].kp_scale;
+      if (!std::isnan(gains[i].kd_scale)) kd_set[i] = gains[i].kd_scale;
+    }
+    error = kErrNone;
+    status_dirty = true;
   };
 
   auto handle_arm_command = [&](const ArmCommand& ac) {
+    const std::string what = "操作 op=" + std::to_string(int(ac.op));
     auto reject = [&](const char* why) {
       error = kErrRejected;
       status_dirty = true;
-      std::cout << "rsarm_controller: 操作 op=" << int(ac.op) << " を拒否: " << why << std::endl;
+      std::cout << "rsarm_controller: " << what << " を拒否: " << why << std::endl;
     };
     auto axes_of = [&](uint8_t axis, std::vector<int>* out) {
       out->clear();
@@ -416,47 +427,12 @@ int main() {
       out->push_back(axis);
       return true;
     };
-    const State old = state;
     std::vector<int> ax;
     switch (ac.op) {
-      case kOpServoOff:
-        enter_off(kErrNone);
-        send_all_off();   // 次の motor_status を待たずに即 OFF
-        break;
-      case kOpServoOn:
-        if (state != State::OFF) return reject("SERVO_ON は OFF でのみ可");
-        if (!have_status) return reject("motor_status 未受信");
-        enter_stop();
-        break;
-      case kOpStop:
-        if (state == State::OFF) return reject("STOP は OFF では不可");
-        enter_stop();
-        break;
-      case kOpReadyStep1:
-        if (state != State::STOP) return reject("READY STEP1 は STOP でのみ可");
-        enter_ready1();
-        break;
-      case kOpReadyStep2:
-        if (state != State::READY || ready_stage != 1 || !step1_done)
-          return reject("READY STEP2 は STEP1 完了後のみ可");
-        enter_ready2();
-        break;
-      case kOpRun:
-        if (state != State::READY || !ready_done) return reject("RUN は READY STEP2 完了後のみ可");
-        enter_run();
-        break;
       case kOpSetMode:
         if (state == State::RUN) return reject("モード切替は RUN 以外で");
         mode = (ac.mode == kModeDebug || ac.mode == kModeSin) ? ac.mode : kModeRun;
-        break;
-      case kOpSetGain:
-        if (!(ready_done || state == State::STOP || state == State::RUN))
-          return reject("kp/kd scale は初期姿勢遷移の完了後に変更可");
-        if (!axes_of(ac.axis, &ax)) return reject("軸番号が範囲外");
-        for (int i : ax) {
-          if (!std::isnan(ac.kp_scale)) kp_set[i] = RoundScale(ac.kp_scale);
-          if (!std::isnan(ac.kd_scale)) kd_set[i] = RoundScale(ac.kd_scale);
-        }
+        std::cout << "rsarm_controller: mode = " << ModeName(mode) << std::endl;
         break;
       case kOpSetTarget:
         if (state != State::RUN || mode != kModeDebug) return reject("目標指令は debug mode の RUN 中のみ");
@@ -521,36 +497,22 @@ int main() {
     }
     error = kErrNone;
     status_dirty = true;
-    if (state != old) {
-      std::cout << "rsarm_controller: " << StateName(old) << " -> " << StateName(state)
-                << (state == State::READY ? (ready_stage == 1 ? " STEP1" : " STEP2") : "")
-                << std::endl;
-    }
   };
 
   auto send_arm_status = [&]() {
     std::vector<ArmStatus> st(1);
     auto& s = st[0];
-    s.state = static_cast<uint8_t>(state);
-    s.ready_stage = static_cast<uint8_t>(ready_stage);
-    s.step1_done = step1_done ? 1 : 0;
-    s.ready_done = ready_done ? 1 : 0;
     s.mode = mode;
     s.error = error;
     s.axis_count = static_cast<uint8_t>(n);
-    s.grav_scale = grav_scale;
     s.sin_mask = 0;
     for (int i = 0; i < n; ++i) if (sins[i].active) s.sin_mask |= uint8_t(1u << i);
-    const double dur = (ready_stage == 1) ? config.interpolation_time : ready_ramp_time;
-    s.progress = (state == State::READY) ? std::min(stage_t / dur, 1.0) : 0.0;
+    s.grav_scale = grav_scale;
     for (int i = 0; i < n; ++i) {
-      s.cmd_pos[i] = q_cmd[i];
-      s.cmd_kp[i] = cmd_kp[i];
-      s.cmd_kd[i] = cmd_kd[i];
-      s.kp_set[i] = kp_set[i];
-      s.kd_set[i] = kd_set[i];
       s.target[i] = target[i];
       s.torq_ff[i] = torq_ff[i];
+      // 表示は「いま足されているトルク」。サーボ OFF 中は足されていないので 0 (ff_torque 出力は OFF 中も
+      // 計算値を出し続ける: サーボ ON の瞬間から RCM が使えるように)
       s.grav_torq[i] = (state == State::OFF) ? 0.0 : grav_torq[i];
     }
     ZeroCopySendStructArray(node, kOutputArmStatus, st);
@@ -561,8 +523,8 @@ int main() {
     auto event = node.events->next();
     const auto type = event_type(event);
     if (type == DoraEventType::Stop || type == DoraEventType::AllInputsClosed) {
-      std::cout << "rsarm_controller: stopping -> all OFF" << std::endl;
-      send_all_off();
+      // 指令 (motor_commands) を出すのは RCM。止めるのも RCM / DCM の仕事
+      std::cout << "rsarm_controller: stopping" << std::endl;
       break;
     }
     if (type != DoraEventType::Input) continue;
@@ -579,11 +541,29 @@ int main() {
     if (!import_result.ok()) continue;
     auto arr = std::static_pointer_cast<arrow::UInt8Array>(import_result.ValueOrDie());
 
+    if (id == kInputStateStatus) {
+      if (arr->length() >= 1 && arr->Value(0) <= static_cast<uint8_t>(State::RUN)) {
+        on_state(static_cast<State>(arr->Value(0)));
+      }
+      continue;
+    }
+    if (id == kInputMotorCommands) {
+      if (auto refs = ReceiveStructArrayExact<AxisRef>(arr, n)) {
+        rcm_cmd = *refs;
+        have_rcm_cmd = true;
+      }
+      continue;
+    }
+    if (id == kInputGainCommand) {
+      if (const auto gains = ReceiveStructArrayExact<AxisGain>(arr, n)) handle_gain_command(*gains);
+      continue;
+    }
     if (id == kInputArmCommand) {
-      handle_arm_command(ZeroCopyReceiveStruct<ArmCommand>(arr));
+      if (IsOne<ArmCommand>(arr)) handle_arm_command(ZeroCopyReceiveStruct<ArmCommand>(arr));
       continue;
     }
     if (id == kInputDriveCommand) {
+      if (!IsOne<DriveCommand>(arr)) continue;
       const auto& dc = ZeroCopyReceiveStruct<DriveCommand>(arr);  // ReceiveValue はスカラ用 (C++20 の括弧集成体初期化で構造体にも通ってしまい、先頭バイト以外ゼロになる罠)
       // forward → +x, yaw → +y, height → +z (RSARM 用の読み替え)
       drive << std::clamp(dc.forward, -1.0, 1.0),
@@ -593,6 +573,7 @@ int main() {
       continue;
     }
     if (id == kInputTcpCommand) {
+      if (!IsOne<TcpCommand>(arr)) continue;
       const auto& tc = ZeroCopyReceiveStruct<TcpCommand>(arr);
       tcp_cmd << tc.x, tc.y, tc.z;
       tcp_cmd_engaged = tc.engaged != 0;
@@ -600,6 +581,7 @@ int main() {
       continue;
     }
     if (id == kInputPolicyCommand) {
+      if (!IsOne<TcpCommand>(arr)) continue;
       const auto& pc = ZeroCopyReceiveStruct<TcpCommand>(arr);
       policy_cmd << pc.x, pc.y, pc.z;
       policy_engaged = pc.engaged != 0;
@@ -609,7 +591,7 @@ int main() {
     if (id == kInputHomeCommand) {
       // run mode の RUN 中のみ: 今の指令から initial_position へ戻る
       if (state == State::RUN && mode == kModeRun && !homing) {
-        // 今の指令の位置・速度を引き継いで最小ジャークで戻る (READY STEP1 / debug と同じ形)
+        // 今の指令の位置・速度を引き継いで最小ジャークで戻る (debug と同じ形)
         for (int i = 0; i < n; ++i) {
           traj[i].Plan(q_cmd[i], v_cmd[i], 0.0, init_pos[i], config.interpolation_time);
         }
@@ -622,94 +604,29 @@ int main() {
     }
     if (id != kInputMotorStatus) continue;
 
-    const auto acts = ReceiveStructArray<AxisAct>(arr, n);
+    const auto acts = ReceiveStructArrayExact<AxisAct>(arr, n);
+    if (!acts) continue;
     const double now = NowSec();
     const double dt = std::clamp(
         (last_status_time > 0.0) ? now - last_status_time : 0.0, 0.0, kDtMax);
     last_status_time = now;
-    for (int i = 0; i < n; ++i) meas[i] = acts[i].position;
-    have_status = true;
+    for (int i = 0; i < n; ++i) meas[i] = (*acts)[i].position;
     ++status_count;
-
-    for (const auto& act : acts) {
-      if (act.fault != 0 && state != State::OFF) {
-        std::cerr << "rsarm_controller: fault=" << int(act.fault) << " -> all OFF" << std::endl;
-        enter_off(kErrFault);
-        break;
-      }
-    }
-
-    // GUI 無し運用 (isaac): 起動時だけ自動で RUN まで進める
-    if (auto_run && !auto_started && state == State::OFF) {
-      handle_arm_command(ArmCommand{kOpServoOn});
-      handle_arm_command(ArmCommand{kOpReadyStep1});
-      auto_started = true;
-    }
-    if (auto_run && state == State::READY) {
-      if (ready_stage == 1 && step1_done) handle_arm_command(ArmCommand{kOpReadyStep2});
-      else if (ready_done) handle_arm_command(ArmCommand{kOpRun});
-    }
 
     std::vector<double> torq(n, 0.0);
     switch (state) {
-      case State::OFF:
-        cmd_kp.assign(n, 0.0);
-        cmd_kd.assign(n, 0.0);
-        q_cmd = meas;   // 表示用 (OFF 中は送らない)
-        break;
-
-      case State::STOP:
-        // q_cmd / cmd_kp はそのまま保持 (設定 scale を GUI で変えたら反映)
-        cmd_kp = kp_set;
-        cmd_kd = kd_set;
-        break;
-
-      case State::READY: {
-        stage_t += dt;
-        if (ready_stage == 1) {
-          // STEP1: 低ゲインで初期姿勢へ最小ジャーク補間 (始点・終点で速度・加速度 0)。
-          // 到達後は STEP2 が来るまで同じ scale で保持
-          const double T1 = config.interpolation_time;
-          const double s = std::min(stage_t / T1, 1.0);
-          const double shape = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
-          const double dshape = 30.0 * s * s * (1.0 - s) * (1.0 - s) / T1;
-          q_cmd = ready_start + (init_pos - ready_start) * shape;
-          v_cmd = (init_pos - ready_start) * dshape;
-          cmd_kp.assign(n, kReadyKp);
-          cmd_kd.assign(n, kReadyKd);
-          if (s >= 1.0 && !step1_done) {
-            step1_done = true;
-            status_dirty = true;
-            std::cout << "rsarm_controller: READY STEP1 完了 (初期姿勢到達)" << std::endl;
-          }
-        } else if (!ready_done) {
-          // STEP2: 初期姿勢のまま scale を既定値 (robot_config の kp_scale / kd_scale) へ
-          const double s = std::min(stage_t / ready_ramp_time, 1.0);
-          q_cmd = init_pos;
-          v_cmd.setZero();
-          for (int i = 0; i < n; ++i) {
-            cmd_kp[i] = kReadyKp + (kp_def[i] - kReadyKp) * s;
-            cmd_kd[i] = kReadyKd + (kd_def[i] - kReadyKd) * s;
-          }
-          if (s >= 1.0) {
-            ready_done = true;
-            kp_set = kp_def;
-            kd_set = kd_def;
-            status_dirty = true;
-            std::cout << "rsarm_controller: READY STEP2 完了 (初期姿勢遷移完了)" << std::endl;
-          }
-        } else {
-          q_cmd = init_pos;
-          v_cmd.setZero();
-          cmd_kp = kp_set;
-          cmd_kd = kd_set;
+      default:
+        // RUN 以外: 指令は RCM が作っている。重力補償の基準 = RCM の指令位置
+        // (サーボ OFF の軸は実測位置: SERVO_ON した瞬間の保持位置がそこになる)
+        for (int i = 0; i < n; ++i) {
+          const bool servo_on = have_rcm_cmd && rcm_cmd[i].motor_state != MotorState::OFF;
+          q_cmd[i] = servo_on ? rcm_cmd[i].ref_val : meas[i];
         }
+        v_cmd.setZero();
+        a_cmd.setZero();
         break;
-      }
 
       case State::RUN:
-        cmd_kp = kp_set;
-        cmd_kd = kd_set;
         if (mode != kModeRun) {
           // debug: 目標への最小ジャーク軌道 / debug-sin: サイン波 (停止時は最小ジャークで戻る)
           for (int i = 0; i < n; ++i) {
@@ -919,13 +836,17 @@ int main() {
         break;
     }
 
-    if (state == State::OFF) {
-      send_all_off();
-    } else {
-      // 重力補償: 指令位置で姿勢を保つのに要るトルク (URDF の質量から) × 倍率。
-      // 指令位置で計算するので純粋なフィードフォワード (実測のノイズが乗らない)
-      if (grav_scale > 0.0) grav_torq = grav_scale * ik.GravityTorque(q_cmd);
-      else grav_torq.setZero();
+    // 重力補償: 基準の位置で姿勢を保つのに要るトルク (URDF の質量から) × 倍率。
+    // 指令位置で計算するので純粋なフィードフォワード (実測のノイズが乗らない)
+    if (grav_scale > 0.0) grav_torq = grav_scale * ik.GravityTorque(q_cmd);
+    else grav_torq.setZero();
+
+    // ff_torque は常に出す: RCM が自分で指令を作っている間 (STOP / READY / RUN で最初の
+    // run_command が通るまで) の FF トルク。RUN 中も出し続けるので、STOP へ戻った瞬間も途切れない
+    for (int i = 0; i < n; ++i) ff[i].torque = grav_torq[i];
+    ZeroCopySendStructArray(node, kOutputFfTorque, ff);
+
+    if (state == State::RUN) {
       for (int i = 0; i < n; ++i) {
         const auto& ax = config.axes[i];
         cmds[i] = AxisRef{};
@@ -933,14 +854,14 @@ int main() {
         cmds[i].ref_val = q_cmd[i];
         cmds[i].ref_val_1 = v_cmd[i];
         cmds[i].ref_val_2 = torq[i] + grav_torq[i];
-        cmds[i].kp_scale = cmd_kp[i];
-        cmds[i].kv_scale = cmd_kd[i];
+        cmds[i].kp_scale = kp_set[i];
+        cmds[i].kv_scale = kd_set[i];
         // 補間はこのノードが持つ: PURE_IMPEDANCE (FOCTIVE msg_bit 8) はモータ側のプロファイルを
         // 通さず、pos を kp 項・vel (軌道の速度) を kd 項の基準にそのまま使う
         cmds[i].velocity_limit = ax.velocity_limit;
         cmds[i].torque_limit = ax.torque_limit;
       }
-      ZeroCopySendStructArray(node, kOutputMotorCommands, cmds);
+      ZeroCopySendStructArray(node, kOutputRunCommand, cmds);
     }
 
     if (status_dirty || status_count % kStatusDecim == 0) send_arm_status();

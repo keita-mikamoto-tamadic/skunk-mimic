@@ -59,7 +59,6 @@ import sys
 import threading
 import time
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -71,6 +70,7 @@ from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, 
 from lib.command_data_format import DriveCommand, pack_drive_command  # 自動生成
 from lib.image_msg import decode_image, intrinsics_of
 from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
+from lib.webgui import GuiHandler, serve
 
 DRIVE_TIMEOUT = 0.3  # [s] ブラウザ途絶で drive = 0
 
@@ -83,9 +83,9 @@ tcp_json = b"{}"
 cmds_pending: list[str] = []   # ブラウザのボタン → dora スレッドで処理
 images = None                  # ImageRecorder (main で作る。HTTP スレッドは /camera で使う)
 
-# 緊急サーボ OFF は foctive_robot_gui (状態機械の操作パネル) へ送る。ページにそのポートを埋める
-HTML = (Path(__file__).parent / "rsarm_web_input.html").read_bytes().replace(
-    b"__ROBOT_GUI_PORT__", os.environ.get("FOCTIVE_ROBOT_GUI_PORT", "8790").encode())
+# 緊急サーボ OFF を出すのは foctive_robot_gui (状態機械の操作パネル) だけ。このページの停止ボタンと
+# Esc キーはそこへ頼む (lib/webgui の gui.estopOn)。ページにそのポートを埋める
+ROBOT_GUI_PORT = os.environ.get("FOCTIVE_ROBOT_GUI_PORT", "8790")
 
 
 def load_extrinsic():
@@ -268,9 +268,9 @@ class ImageRecorder:
         return info
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
+class Handler(GuiHandler):
+    page = str(Path(__file__).parent / "rsarm_web_input.html")
+    page_vars = {"ROBOT_GUI_PORT": ROBOT_GUI_PORT}
 
     def camera(self):
         """GET /camera: 表示用 JPEG を MJPEG (multipart/x-mixed-replace) で流し続ける。"""
@@ -298,54 +298,36 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             images.clients -= 1
 
-    def do_GET(self):
-        if self.path.split("?")[0] == "/camera":
+    def get(self, path):
+        if path == "/camera":
             self.camera()
-            return
-        body, ctype = ((tcp_json, "application/json") if self.path == "/state"
-                       else (HTML, "text/html"))
-        self.send_response(200)
-        self.send_header("Content-Type", f"{ctype}; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+            return True
+        if path == "/state":
+            self.send_bytes(200, "application/json", tcp_json)   # dora スレッドが作った JSON
+            return True
+        return None
 
-    def do_POST(self):
+    def post(self, path, body):
         global drive_rx
-        if self.path in ("/start", "/goal", "/abort", "/home"):
+        if path in ("/start", "/goal", "/abort", "/home"):
             with state_lock:
-                cmds_pending.append(self.path)
+                cmds_pending.append(path)
+        elif path == "/drive":
+            with state_lock:
+                drive[0] = max(-1.0, min(1.0, float(body.get("x", 0.0))))
+                drive[1] = max(-1.0, min(1.0, float(body.get("y", 0.0))))
+                drive[2] = max(-1.0, min(1.0, float(body.get("z", 0.0))))
+                drive_rx = time.monotonic()
         else:
-            n = int(self.headers.get("Content-Length", 0))
-            try:
-                d = json.loads(self.rfile.read(n) or b"{}")
-                with state_lock:
-                    drive[0] = max(-1.0, min(1.0, float(d.get("x", 0.0))))
-                    drive[1] = max(-1.0, min(1.0, float(d.get("y", 0.0))))
-                    drive[2] = max(-1.0, min(1.0, float(d.get("z", 0.0))))
-                    drive_rx = time.monotonic()
-            except (ValueError, TypeError):
-                pass
-        self.send_response(204)
-        self.end_headers()
-
-
-def start_server() -> int:
-    base = int(os.environ.get("RSARM_WEB_PORT", "8795"))
-    for port in range(base, base + 10):
-        try:
-            server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-        except OSError:
-            continue
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        return port
-    raise RuntimeError(f"ports {base}..{base + 9} が全て使用中")
+            return None
+        return {"ok": True}
 
 
 def main():
     global tcp_json, drive_rx, images
     images = ImageRecorder()
-    port = start_server()
+    port = serve(Handler, int(os.environ.get("RSARM_WEB_PORT", "8795")), "rsarm_web_input",
+                 retry_ports=9)
     node = Node("rsarm_web_input")
 
     demo_root = Path(os.environ.get(

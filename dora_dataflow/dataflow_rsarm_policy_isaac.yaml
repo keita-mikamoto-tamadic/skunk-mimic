@@ -1,10 +1,11 @@
 # RSARM × Isaac Sim × 学習した押し方策: dataflow_rsarm_policy.yaml のデバイス側をシムにしたもの
 #
-#   rsarm_policy ──policy_command──▶ rsarm_controller ──motor_commands──▶ isaac_sim
+#   rsarm_policy ──policy_command──▶ rsarm_controller ──run_command──▶ robot_control_manager ──motor_commands──▶ isaac_sim
 #        ▲ motor_status / tcp_state / box_pose (シムの真値)
 #
-# 実機と同じ rsarm_controller (IK・クランプ・補間) と rsarm_policy を通すので、実機に繋ぐ前の確認に使う
-# (il_play.py は Isaac Lab の中の IK で動かすので、この経路は通らない)。箱の位置は isaac_sim の真値。
+# 実機と同じ robot_control_manager・rsarm_controller (IK・クランプ・補間)・rsarm_policy を通すので、実機に繋ぐ前の
+# 確認に使う (il_play.py は Isaac Lab の中の IK で動かすので、この経路は通らない)。箱の位置は isaac_sim の真値。
+# GUI は置かず、auto_run が起動時に RUN まで自動で進める。
 #
 # 起動:
 #   1) cd lerobot_ws && uv run policy_server.py outputs/<学習結果>
@@ -19,26 +20,58 @@ _unstable_debug:
 
 nodes:
 
+  # 状態 (OFF / STOP / READY / RUN) と安全ゲート。モータへの指令 (motor_commands) を出すのはこのノードだけ。
+  # STOP の保持と READY の初期姿勢移動はここが作り、RUN 中は rsarm_controller の run_command を通す
+  # (実機の dataflow と同じ。相手が isaac_sim になるだけ)
+  - id: robot_control_manager
+    path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      state_command: auto_run/state_command
+      motor_status: isaac_sim/motor_status
+      run_command: rsarm_controller/run_command
+      ff_torque: rsarm_controller/ff_torque
+    outputs:
+      - motor_commands
+      - state_status
+      - rcm_status
+
+  # GUI (foctive_robot_gui) 無し: rcm_status を見て SERVO_ON → READY → RUN を自動で進める
+  - id: auto_run
+    path: ../src/python/run_node.bash
+    args: auto_run/auto_run.py
+    inputs:
+      rcm_status: robot_control_manager/rcm_status
+    outputs:
+      - state_command
+
+  # RUN の中身 (run mode: テレオペ、debug mode: 軸ごとの目標) と重力補償。
+  # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
-      # GUI (foctive_robot_gui) 無し: 起動時に SERVO_ON → READY STEP1/2 → RUN(run) を自動で進める
-      RSARM_AUTO_RUN: "1"
     inputs:
       motor_status: isaac_sim/motor_status
+      state_status: robot_control_manager/state_status
+      motor_commands:                 # RCM が出している指令 (RUN に入るときの位置・ゲイン、重力補償の基準)
+        source: robot_control_manager/motor_commands
+        queue_size: 1
       drive_command: rsarm_web_input/drive_command
       home_command: rsarm_web_input/home_command
       policy_command: rsarm_policy/policy_command
     outputs:
-      - motor_commands
+      - run_command
+      - ff_torque
       - tcp_state
+      - arm_status
 
   # docker_isaaclab 内で view_rsarm.py --bridge dora として手動起動 (dynamic)
   - id: isaac_sim
     path: dynamic
     inputs:
-      motor_commands: rsarm_controller/motor_commands
+      motor_commands: robot_control_manager/motor_commands
       home_command: rsarm_web_input/home_command   # 箱をランダム位置へリセット (シムのみ)
     outputs:
       - motor_status
@@ -53,7 +86,7 @@ nodes:
       tcp_state: rsarm_controller/tcp_state
       motor_status: isaac_sim/motor_status
       motor_commands:                 # 記録用の関節指令角 (最新の 1 個だけあればよい)
-        source: rsarm_controller/motor_commands
+        source: robot_control_manager/motor_commands
         queue_size: 1
       box_pose: isaac_sim/box_pose
     outputs:
@@ -76,7 +109,7 @@ nodes:
         queue_size: 1
       motor_status: isaac_sim/motor_status
       motor_commands:
-        source: rsarm_controller/motor_commands
+        source: robot_control_manager/motor_commands
         queue_size: 1
       box_pose:
         source: isaac_sim/box_pose

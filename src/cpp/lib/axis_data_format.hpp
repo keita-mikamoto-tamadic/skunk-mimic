@@ -50,6 +50,22 @@ static_assert(offsetof(AxisAct, fault) == 40, "AxisAct.fault offset mismatch vs 
 static_assert(offsetof(AxisAct, mode) == 41, "AxisAct.mode offset mismatch vs axis_data.json");
 static_assert(offsetof(AxisAct, silent_ticks) == 42, "AxisAct.silent_ticks offset mismatch vs axis_data.json");
 
+// モデルを持つノード → robot_control_manager: 軸ごとのフィードフォワードトルク (ff_torque、軸数ぶんの配列)。重力補償など。RCM は robot_config に rcm_motor_state があるとき、自分で指令を作っている間 (STOP・READY・RUN で最初の run_command が届くまで) これを AxisRef.ref_val_2 に入れる。RUN でパススルー中は足さない (run_command が自分で持つ)。RCM は ±torque_limit でクランプし、途絶えたら最後の値を使い続ける
+struct AxisFeedforward {
+    double torque;  // FF トルク [Nm]
+};
+static_assert(sizeof(AxisFeedforward) == 8, "AxisFeedforward size mismatch vs axis_data.json");
+static_assert(offsetof(AxisFeedforward, torque) == 0, "AxisFeedforward.torque offset mismatch vs axis_data.json");
+
+// 操作ノード → robot_control_manager: 軸ごとのゲイン (gain_command、軸数ぶんの配列)。RCM が自分で指令を作っている間 (STOP の保持・READY の移動完了後・RUN で最初の run_command が届くまで) に使う kp / kd scale を変える。robot_config の kp_scale / kd_scale は既定値で、これが上書きする。受け付けるのは STOP と、READY の移動完了後、RUN (パススルー中は run_command のゲインが出るので効かない)。READY に入ると既定値に戻る
+struct AxisGain {
+    double kp_scale;  // 位置ゲインスケール (0 以上 2.0 以下)。NaN = 変えない
+    double kd_scale;  // 速度ゲインスケール (AxisRef.kv_scale、0 以上 2.0 以下)。NaN = 変えない
+};
+static_assert(sizeof(AxisGain) == 16, "AxisGain size mismatch vs axis_data.json");
+static_assert(offsetof(AxisGain, kp_scale) == 0, "AxisGain.kp_scale offset mismatch vs axis_data.json");
+static_assert(offsetof(AxisGain, kd_scale) == 8, "AxisGain.kd_scale offset mismatch vs axis_data.json");
+
 // foctive_web_gui → device_control_manager: 設定モード要求(cmd で分岐)
 struct SettingsRequest {
     uint8_t device_id;  // 対象デバイス

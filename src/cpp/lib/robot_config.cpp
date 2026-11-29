@@ -29,6 +29,18 @@ RobotConfig Parse(const std::string& json_str) {
   config.transport = j.value("transport", "socketcan");
   config.protocol = j.value("protocol", "moteus");
   config.controller = j.value("controller", "angle_pid");
+  if (j.contains("rcm_motor_state")) {
+    const auto state_name = j.at("rcm_motor_state").get<std::string>();
+    config.rcm_motor_state = MotorStateFromName(state_name);
+    if (!config.rcm_motor_state) {
+      throw std::runtime_error(
+          "robot_config: rcm_motor_state is not a MotorState name: " + state_name);
+    }
+  }
+  config.run_command_timeout = j.value("run_command_timeout", 0.0);
+  if (!(config.run_command_timeout >= 0.0)) {
+    throw std::runtime_error("robot_config: run_command_timeout must be >= 0");
+  }
   config.model_mjcf = j.value("model_mjcf", "");
   config.model_urdf = j.value("model_urdf", "");
   if (j.contains("keepout_boxes")) {
@@ -83,7 +95,25 @@ RobotConfig Parse(const std::string& json_str) {
     a.accel_limit = ParseDouble(ax.at("accel_limit"));
     a.torque_limit = ax.at("torque_limit").get<double>();
     a.kp_scale = ax.value("kp_scale", 1.0);
-    a.kd_scale = ax.value("kd_scale", 0.5);
+    a.kd_scale = ax.value("kd_scale", 1.0);
+    if (ax.contains("ready_hold")) {
+      const auto& rh = ax.at("ready_hold");
+      for (const char* key : {"motor_state", "kp_scale", "kd_scale"}) {
+        if (!rh.contains(key)) {
+          throw std::runtime_error("robot_config: axis '" + a.name +
+                                   "' ready_hold needs \"" + key + "\"");
+        }
+      }
+      const auto state_name = rh.at("motor_state").get<std::string>();
+      const auto motor_state = MotorStateFromName(state_name);
+      if (!motor_state) {
+        throw std::runtime_error("robot_config: axis '" + a.name +
+                                 "' ready_hold.motor_state is not a MotorState name: " +
+                                 state_name);
+      }
+      a.ready_hold = ReadyHold{*motor_state, rh.at("kp_scale").get<double>(),
+                               rh.at("kd_scale").get<double>()};
+    }
 
     if (a.comm_ch < 0 || a.comm_ch >= static_cast<int>(config.comm_ch.size())) {
       throw std::runtime_error("robot_config: axis '" + a.name +

@@ -13,6 +13,7 @@ nodes:
     outputs:
       - motor_commands
       - state_status
+      - rcm_status
 
   - id: sysid_controller
     path: dynamic

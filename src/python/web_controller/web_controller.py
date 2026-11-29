@@ -23,12 +23,9 @@ dense array (device_control_manager の ReceiveStructArray は axis_count 分の
                         未指定/読込失敗時は 1 軸フォールバック (従来挙動)
 """
 
-import json
 import os
 import queue
 import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pyarrow as pa
 from dora import Node
@@ -36,12 +33,11 @@ from dora import Node
 # lib (axis_data.json 正本から自動生成) を import パスに追加
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.axis_data_format import AxisRef, pack_axis_ref  # noqa: E402
-from lib import robot_config  # noqa: E402
+from lib.webgui import GuiHandler, load_robot_config, serve  # noqa: E402
 
 PORT = int(os.environ.get("WEB_CONTROLLER_PORT", "8770"))
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 HTML_PATH = os.path.join(SCRIPT_DIR, "web_controller.html")
-PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
 
 # MotorState (enum_def.hpp と一致)
 MOTOR_OFF = 0
@@ -57,14 +53,10 @@ MOTOR_CASCADE_VEL_PID = 10  # FOCTIVE ネイティブ速度カスケードPID
 
 def _load_config():
     """ROBOT_CONFIG から RobotConfig を得る。失敗時は None (1 軸互換動作)。"""
-    path = os.environ.get("ROBOT_CONFIG", "")
-    if path:
-        if not os.path.isabs(path):
-            path = os.path.join(PROJECT_ROOT, path)
-        try:
-            return robot_config.load_from_file(path)
-        except (OSError, KeyError, ValueError, json.JSONDecodeError) as e:
-            print(f"[web_controller] ROBOT_CONFIG 読込失敗 ({e}) → 1軸フォールバック")
+    try:
+        return load_robot_config()
+    except (OSError, KeyError, ValueError) as e:   # json.JSONDecodeError は ValueError
+        print(f"[web_controller] ROBOT_CONFIG 読込失敗 ({e}) → 1軸フォールバック")
     return None
 
 
@@ -174,71 +166,28 @@ def parse_axis(body):
     raise ValueError(f"axis must be 0..{AXIS_COUNT - 1} or \"all\": {axis!r}")
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+class Handler(GuiHandler):
+    page = HTML_PATH
 
-    def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            self._serve_html()
-        elif self.path == "/status":
-            self._json(200, {"last_sent": LAST_SENT["desc"]})
-        elif self.path == "/config":
-            self._json(200, {"robot_name": ROBOT_NAME, "axes": AXIS_NAMES,
-                             "protocol": PROTOCOL})
-        else:
-            self.send_error(404)
+    def get(self, path):
+        if path == "/status":
+            return {"last_sent": LAST_SENT["desc"]}
+        if path == "/config":
+            return {"robot_name": ROBOT_NAME, "axes": AXIS_NAMES, "protocol": PROTOCOL}
+        return None
 
-    def do_POST(self):
-        if self.path != "/cmd":
-            self.send_error(404)
-            return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if body.get("type") == "reset" and AXES is None:
-                raise ValueError("reset requires ROBOT_CONFIG (mech_lim_max / mech_lim_min)")
-            axis = parse_axis(body)
-            rec, desc = build_ref(body.get("type"), body.get("params", {}))
-            axis_label = "ALL" if axis == "all" else f"[{axis}] {AXIS_NAMES[axis]}"
-            desc = f"{axis_label}: {desc}"
-        except (ValueError, TypeError, IndexError, json.JSONDecodeError) as e:
-            self._json(400, {"ok": False, "error": str(e)})
-            return
-        try:
-            CMD_Q.put_nowait((axis, rec, desc))
-        except queue.Full:
-            self._json(503, {"ok": False, "error": "queue full"})
-            return
-        self._json(200, {"ok": True, "queued": desc})
-
-    def _serve_html(self):
-        try:
-            with open(HTML_PATH, "rb") as fp:
-                body = fp.read()
-        except OSError:
-            self.send_error(500, "web_controller.html not found")
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code, obj):
-        body = json.dumps(obj).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-def serve_http():
-    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    httpd.daemon_threads = True
-    print(f"web_controller: http://0.0.0.0:{PORT}/")
-    httpd.serve_forever()
+    def post(self, path, body):
+        # 受け付けない指令は ValueError → 409 {"ok": false, "error": ...} (キュー満杯も同じ)
+        if path != "/cmd":
+            return None
+        if body.get("type") == "reset" and AXES is None:
+            raise ValueError("reset requires ROBOT_CONFIG (mech_lim_max / mech_lim_min)")
+        axis = parse_axis(body)
+        rec, desc = build_ref(body.get("type"), body.get("params", {}))
+        axis_label = "ALL" if axis == "all" else f"[{axis}] {AXIS_NAMES[axis]}"
+        desc = f"{axis_label}: {desc}"
+        CMD_Q.put_nowait((axis, rec, desc))
+        return {"ok": True, "queued": desc}
 
 
 def axis_refs_bytes(refs):
@@ -248,7 +197,7 @@ def axis_refs_bytes(refs):
 
 
 def main():
-    threading.Thread(target=serve_http, daemon=True).start()
+    serve(Handler, PORT, "web_controller")
     node = Node("web_controller")
     print(f"[web_controller] ready: {ROBOT_NAME} ({AXIS_COUNT} axes). "
           "ブラウザから指令を送ってください。")

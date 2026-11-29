@@ -34,3 +34,26 @@ target_link_libraries(robot_control_manager PRIVATE
   pthread
   dl
 )
+
+# --- 特性テスト (dora / arrow 非依存) ---
+# RobotControlManager を main.cpp と同じ順序で駆動し、出力の motor_commands を
+# testdata/*.golden.txt と突き合わせる。実行: build/robot_control_manager_test
+add_executable(robot_control_manager_test
+  robot_control_manager_test.cpp
+  robot_control_manager.cpp
+  ../../lib/robot_config.cpp
+)
+
+target_include_directories(robot_control_manager_test PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../..
+)
+
+get_filename_component(_RCM_TEST_REPO_ROOT
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+target_compile_definitions(robot_control_manager_test PRIVATE
+  RCM_TEST_REPO_ROOT="${_RCM_TEST_REPO_ROOT}"
+)
+
+# x86-64 (PC) と aarch64 (Jetson) で同じ記録を使うため、a + b*c の FMA 縮約を禁止する
+# (GCC は既定で縮約し、aarch64 だけ最下位ビットが変わる)。
+target_compile_options(robot_control_manager_test PRIVATE -ffp-contract=off)

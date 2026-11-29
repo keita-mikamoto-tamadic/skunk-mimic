@@ -10,7 +10,7 @@ Quest ⇄ (Wi-Fi WebRTC) ⇄ cloudxr コンテナ (CloudXR ランタイム)
                                  │ ~/.cloudxr (OpenXR runtime 共有)
                          xr_input コンテナ (dora 動的ノード)
                                  │ tcp_command
-                         rsarm_controller → isaac_sim / DCM(実機)
+                         rsarm_controller ─run_command→ robot_control_manager → isaac_sim / DCM(実機)
 ```
 
 ## 初回のみ (Quest 側)

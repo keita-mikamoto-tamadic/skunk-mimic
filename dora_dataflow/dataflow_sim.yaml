@@ -10,6 +10,7 @@ nodes:
     outputs:
       - motor_commands
       - state_status
+      - rcm_status
 
   - id: stabilizer
     path: ../src/cpp/node/stabilizer/build/stabilizer

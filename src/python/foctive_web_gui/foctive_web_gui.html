@@ -13,53 +13,33 @@
     POST /settings  {"op","axis","index","value"}    → settings_request (結果を待って返す)
   ★ 実モータが動きます。OFF ボタンを常に手元に。自動送信はしません(明示 Send のみ)。
 -->
+<link rel="stylesheet" href="/_gui/gui.css">
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; margin: 1.2rem; background:#0f1115; color:#e6e6e6; max-width:1000px; }
-  h1 { font-size:1.05rem; margin:0 0 .7rem; }
-  .off { width:100%; padding:.9rem; font-size:1.15rem; font-weight:700; color:#fff;
-         background:#a11; border:1px solid #d33; border-radius:8px; cursor:pointer; margin-bottom:.8rem; }
-  .off:active { background:#c22; }
-  .bar { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; margin-bottom:.8rem; font-size:.85rem; }
-  .pill { padding:.22rem .55rem; border-radius:5px; background:#222732; }
-  .ok { background:#1d4a36; color:#9f9; } .err { background:#4a1d1d; color:#f99; } .warn { background:#4a3d1d; color:#fd8; }
-  .sep { width:1px; height:1.1rem; background:#2a2f3a; }
-  select, input, button { background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
-           border-radius:5px; padding:.3rem .5rem; font-size:.85rem; }
-  button { cursor:pointer; color:#dbe; }
-  input { width:5.6rem; font-variant-numeric:tabular-nums; }
-  button.send { background:#1d4a36; color:#9f9; border-color:#2c6; }
-  button.send:active { background:#2c6; color:#022; }
-  button.danger { background:#4a1d1d; color:#f99; border-color:#a33; }
-  button:disabled { opacity:.4; cursor:not-allowed; }
-  table { border-collapse:collapse; width:100%; margin-bottom:.8rem; }
-  th, td { border:1px solid #2a2f3a; padding:.35rem .6rem; text-align:right; font-variant-numeric:tabular-nums; font-size:.85rem; }
-  th { background:#1b1e26; color:#bcd; font-weight:600; }
-  td.l, th.l { text-align:left; }
-  tr.fault td { color:#ff8a8a; }
-  tr.sel td { background:#161b24; }
-  .tabs { display:flex; gap:.3rem; margin:1rem 0 0; border-bottom:1px solid #2a2f3a; }
-  .tabs button { border-radius:6px 6px 0 0; border-bottom:none; padding:.45rem 1rem; }
-  .tabs button.active { background:#2a3140; color:#fff; }
-  .tab { display:none; padding-top:.8rem; } .tab.active { display:block; }
-  fieldset { border:1px solid #2a2f3a; border-radius:8px; margin:0 0 .8rem; padding:.6rem .9rem .9rem; }
-  legend { color:#bcd; font-weight:600; padding:0 .4rem; font-size:.9rem; }
-  .row { display:flex; gap:.6rem; align-items:flex-end; flex-wrap:wrap; }
-  label { font-size:.8rem; color:#9aa; display:inline-flex; flex-direction:column; gap:.15rem; }
-  .note { color:#c93; font-size:.78rem; margin:.2rem 0 .6rem; }
-  #chart .uplot { width:100%; }
-  #ptable td input { width:7rem; }
-  #ptable td.changed input { border-color:#c93; }
-  details { margin-top:.6rem; font-size:.8rem; } pre { white-space:pre-wrap; color:#9aa; }
-  #log { font-size:.78rem; color:#9aa; max-height:9rem; overflow:auto; background:#13161c;
-         border:1px solid #2a2f3a; border-radius:6px; padding:.4rem .6rem; margin-top:.8rem; }
+  /* 共通デザイン (/_gui/gui.css = src/python/lib/webgui/static/) に無い、このページ固有の指定だけ */
+  :root { --page-width: 1000px; }
+  /* 表: 選択中の軸の行 */
+  tr.sel td { background: #161b24; }
+  /* タブ */
+  .tabs { display: flex; gap: .3rem; margin: 1rem 0 0; border-bottom: 1px solid var(--line); }
+  .tabs button { border-radius: 6px 6px 0 0; border-bottom: none; padding: .45rem 1rem; }
+  .tabs button.active { background: #2a3140; color: #fff; border-color: var(--line); }
+  .tab { display: none; padding-top: .8rem; }
+  .tab.active { display: block; }
+  /* パラメータ表 */
+  #ptable td input { width: 7rem; }
+  #ptable td.changed input { border-color: var(--warn); }
+  details { margin-top: .6rem; font-size: .8rem; }
+  pre { white-space: pre-wrap; color: var(--muted); }
+  #chart .uplot { width: 100%; }
+  #log { font-size: .78rem; color: var(--muted); max-height: 9rem; overflow: auto; background: #13161c;
+         border: 1px solid var(--line); border-radius: 6px; padding: .4rem .6rem; margin-top: .8rem; }
 </style>
 </head>
 <body>
 <h1 id="title">FOCTIVE GUI</h1>
 
 <button class="send" id="start" style="display:none;width:100%;padding:.7rem;font-size:1.05rem;margin-bottom:.5rem">▶ 開始</button>
-<button class="off" id="off">■ OFF (全軸)</button>
+<button class="estop" id="off">■ OFF (全軸)</button>
 
 <div class="bar">
   <label style="flex-direction:row;align-items:center;gap:.4rem;font-size:.9rem;color:#e6e6e6">対象軸
@@ -71,7 +51,7 @@
   <span>last: <span id="last" style="color:#7cc4ff">(none)</span></span>
 </div>
 
-<table>
+<table class="data">
   <thead><tr>
     <th class="l">axis</th><th>dev</th><th class="l">指令</th><th>pos [rad]</th><th>vel [rad/s]</th>
     <th>torq [Nm]</th><th>i_d [A]</th><th>i_q [A]</th><th>fault</th>
@@ -107,7 +87,7 @@
       <button class="send">Send</button>
     </div>
   </fieldset>
-  <p class="note">↓ 閉ループ制御は事前に電気角キャリブが必要 (パラメータタブ)</p>
+  <p class="note warn">↓ 閉ループ制御は事前に電気角キャリブが必要 (パラメータタブ)</p>
   <fieldset data-type="c">
     <legend>電流制御 (CURRENT)</legend>
     <div class="row">
@@ -167,7 +147,7 @@
 
 <!-- ===== パラメータ ===== -->
 <div class="tab" id="tab-prm">
-  <p class="note">設定操作は全軸 OFF のときだけ実行できます (FOCTIVE は設定フレーム受信でサーボ OFF 扱い)。
+  <p class="note warn">設定操作は全軸 OFF のときだけ実行できます (FOCTIVE は設定フレーム受信でサーボ OFF 扱い)。
     書き込みは RAM 上の値です。電源を切っても残すには「EEPROM 保存」。</p>
   <div class="row" style="margin-bottom:.8rem">
     <button class="send" id="readall">全読み出し</button>
@@ -175,7 +155,7 @@
     <button id="save">EEPROM 保存</button>
     <button class="danger" id="load">初期値ロード</button>
   </div>
-  <table id="ptable">
+  <table id="ptable" class="data">
     <thead><tr><th>idx</th><th class="l">name</th><th>現在値</th><th class="l">新しい値</th><th></th></tr></thead>
     <tbody id="prows"><tr><td colspan="5" style="text-align:center;color:#667">「全読み出し」で取得</td></tr></tbody>
   </table>
@@ -190,7 +170,7 @@
   </fieldset>
   <fieldset>
     <legend>摩擦キャリブ (モータが正転・逆転します)</legend>
-    <p class="note">無負荷・自由回転で実行。torq_const [29]、cur_q_mx/mn [19/20]、imp_kp/imp_kd [27/28] の設定が必要。
+    <p class="note warn">無負荷・自由回転で実行。torq_const [29]、cur_q_mx/mn [19/20]、imp_kp/imp_kd [27/28] の設定が必要。
       最高速度は velocity_limit [23] の 8 割 (0 以下なら 20 rad/s)。所要約 40 秒。
       static/coulomb/viscous friction・stribeck_velocity [38/48/39/49] を自動更新 (残すには EEPROM 保存)。
       補償を有効にするには control_reg [36] に 1 (bit0) を書き込む。</p>
@@ -204,7 +184,7 @@
       <label>pos [rad]<input id="setpos-v" type="number" step="0.1" value="0"></label>
       <button id="setpos">設定</button>
     </div>
-    <p class="note" style="display:block">ストッパーに押し当てた姿勢で、config の機械リミット
+    <p class="note warn" style="display:block">ストッパーに押し当てた姿勢で、config の機械リミット
       (mech_lim_max / mech_lim_min) をパラメータ pos_out_mx / pos_out_mn に書き、現在位置をその値にする
       (cmd=111 / 112)。バーニア有効時は、この位置が絶対位置の判別範囲の上端 / 下端になる
       (可動範囲の途中で折り返さない)。残すには EEPROM 保存:</p>
@@ -217,7 +197,7 @@
 
 <!-- ===== 電流ステップ (RAM キャプチャ) ===== -->
 <div class="tab" id="tab-cap">
-  <p class="note">選んだ軸に d 軸または q 軸の電流ステップを掛け、ファームの ISR 周期で実測電流を記録します
+  <p class="note warn">選んだ軸に d 軸または q 軸の電流ステップを掛け、ファームの ISR 周期で実測電流を記録します
     (FOCTIVE の RAM キャプチャ)。全軸 OFF のときだけ実行でき、記録・読み出しが終わると自動でサーボ OFF。
     q 軸はトルクが出るので軸が回ります (ファームが cur_q_mn/mx でクランプ)。d 軸は基本的に回りません。</p>
   <div class="row" style="margin-bottom:.8rem">
@@ -236,6 +216,7 @@
 <div id="log"></div>
 
 <script src="/uPlot.iife.min.js"></script>
+<script src="/_gui/gui.js"></script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -268,7 +249,14 @@ async function sendEnable(on){
     if (j.ok) log(on ? "開始" : "OFF (停止)", "ok"); else log("error: " + j.error, "err");
   } catch (e) { log("network error", "err"); }
 }
-$("off").onclick = () => { if (CFG.enable) sendEnable(false); if (CFG.control) sendCmd("off", {}, "all"); };
+// 大きい OFF ボタンは常に全軸 OFF (緊急用)。届かなかったらボタン自体で知らせる
+gui.estop($("off"), async () => {
+  if (CFG.enable) await gui.post("/enable", { on: false });
+  if (CFG.control) {
+    const j = await gui.post("/cmd", { type: "off", params: {}, axis: "all" });
+    log("sent: " + j.queued, "ok");
+  }
+});
 $("start").onclick = () => sendEnable(true);
 document.querySelectorAll("fieldset[data-type] button.send").forEach(btn => {
   btn.onclick = () => {

@@ -35,12 +35,14 @@ ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
 | STOP | STOP (0) | OFF 以外 |
 | サーボOFF | SERVO_OFF (2) | 常時 (緊急停止) |
 
-- 表示は必ず受信した state_status 駆動 (fault / torque limit / watchdog で
+- 表示は必ず受信した state_status 駆動 (fault / watchdog で
   非同期に OFF へ落ちるため)。
-- RUN ゲート: RCM は補間進捗を publish しないため、STOP→READY 遷移からの経過時間
+- RUN ゲート: この GUI は `state_status` (1 バイト) だけを見ているため、STOP→READY 遷移からの経過時間
   (interpolation_time + 0.3s) で GUI 側が判定。さらに RCM が黙って拒否するケースに
   備え、受理 (state==RUN) まで毎 tick RUN を再送する (sysid_controller と同方式、
   3s でタイムアウト表示)。
+- RCM は `rcm_status` (RcmStatus: READY の進捗、コマンドを受理しなかった理由、停止理由) も
+  出している。この GUI はまだ購読しておらず、上の時間判定と再送で代用している。
 
 ## 環境変数
 

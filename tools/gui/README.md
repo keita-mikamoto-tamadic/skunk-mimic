@@ -32,6 +32,9 @@ web_monitor.py ── AxisAct デコード(lib.data_format) ──HTTP/SSE(:8765
 第三者パッケージなし。Python stdlib だけ。`dora` CLI が PATH か
 `~/dora/target/release/dora` にあること。**uv 不要** ―― `python3 web_monitor.py` で動く。
 
+配色・部品 (CSS / JS) と HTTP サーバの土台は、他の Web GUI と共通の `src/python/lib/webgui/`
+(これも stdlib だけ) を使う。ページは `/_gui/gui.css` を読み込み、固有の指定だけを自分に持つ。
+
 ファイル:
 
 | file | 役割 |

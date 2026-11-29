@@ -90,8 +90,8 @@ MotorDriver ではなく **dora ノードごと差し替え** ます。
 | 方向 | 名前 | 型 | 説明 |
 |------|------|----|------|
 | 入力 | `tick` | dora timer (3ms) | 制御周期トリガー |
-| 入力 | `motor_commands` | `AxisRef[]` (56 bytes × N) | モーターコマンド |
-| 出力 | `motor_status` | `AxisAct[]` (32 bytes × N) | モーター状態 |
+| 入力 | `motor_commands` | `AxisRef[]` (72 bytes × N) | モーターコマンド |
+| 出力 | `motor_status` | `AxisAct[]` (48 bytes × N) | モーター状態 |
 | 出力 | `imu_data` | `ImuData` (112 bytes) | IMU センサーデータ |
 
 ### 2. 制御側（Controller）
@@ -110,8 +110,10 @@ class Controller {
 public:
     virtual void Reset() = 0;
     virtual void Update(const std::vector<AxisAct>& motor_status,
-                        const ImuData& imu_data) = 0;
+                        const ImuData& imu_data,
+                        const BodyStateEkf& ekf) = 0;
     virtual std::vector<AxisRef> Compute(const RobotConfig& config) = 0;
+    virtual void SetDriveCommand(const DriveCommand& cmd) {}   // 使わなければ no-op
 };
 ```
 
@@ -123,21 +125,32 @@ public:
 
 | 方向 | 名前 | 型 | 説明 |
 |------|------|----|------|
-| 入力 | `motor_status` | `AxisAct[]` (32 bytes × N) | モーター状態 |
+| 入力 | `motor_status` | `AxisAct[]` (48 bytes × N) | モーター状態 |
 | 入力 | `imu_data` | `ImuData` (112 bytes) | IMU データ |
 | 入力 | `state_status` | `State` (1 byte) | ロボット状態 |
-| 出力 | `run_command` | `AxisRef[]` (56 bytes × N) | 制御コマンド |
+| 出力 | `run_command` | `AxisRef[]` (72 bytes × N) | 制御コマンド |
+
+`run_command` は `robot_control_manager` (RCM) が RUN の間だけ `motor_commands` として通します。
+RCM は `motor_commands` を出す唯一のノードで、ライフサイクル (OFF / STOP / READY / RUN) と安全ゲートだけを持ち、
+制御則もロボット固有の知識も持ちません。ロボットの違いは `robot_config`、タスクの違いは `run_command` を出す
+ノードで吸収します。RCM の契約 (状態ごとの動作、`rcm_status` 出力、`ff_torque` 入力、`rcm_motor_state` などの
+config キー) は `src/cpp/node/robot_control_manager/README.md` を参照してください。
 
 ## データ構造体
+
+構造体の正本は `src/data_format/*.json` で、`tools/gen_data_format.py` が C++ / Python の定義を生成します。
+以下は主なものの抜粋です。現在のレイアウトは生成された `src/cpp/lib/*_format.hpp` を見てください。
 
 ### AxisRef（コマンド）
 
 ```cpp
-struct AxisRef {            // 56 bytes
+struct AxisRef {            // 72 bytes
     MotorState motor_state; // uint8_t + 7 bytes padding
-    double ref_val;         // 目標値: position (rad) or velocity (rad/s)
+    double ref_val;         // 第1値: position (rad) / velocity (rad/s) / torque など
+    double ref_val_1;       // 第2値: インピーダンスの速度参照 (rad/s) など
+    double ref_val_2;       // 第3値: インピーダンスの FF トルク (Nm) など
     double kp_scale;        // 位置ゲインスケール
-    double kv_scale;        // 速度ゲインスケール
+    double kv_scale;        // 速度ゲインスケール (= moteus の kd_scale)
     double velocity_limit;  // rad/s
     double accel_limit;     // rad/s²
     double torque_limit;    // Nm
@@ -147,11 +160,15 @@ struct AxisRef {            // 56 bytes
 ### AxisAct（フィードバック）
 
 ```cpp
-struct AxisAct {            // 32 bytes
+struct AxisAct {            // 48 bytes
     double position;        // rad
     double velocity;        // rad/s
     double torque;          // Nm
+    double cur_d;           // d 軸電流 A
+    double cur_q;           // q 軸電流 A
     uint8_t fault;          // 0 = 正常
+    uint8_t mode;           // ドライバの動作モード (未対応ドライバは 0)
+    uint8_t silent_ticks;   // 無応答 tick の累積 (DCM が付与)
 };
 ```
 
@@ -176,7 +193,13 @@ enum class MotorState : uint8_t {
     POSITION = 2,       // 位置制御
     VELOCITY = 3,       // 速度制御
     TORQUE = 4,         // トルク制御
-    SET_POSITION = 5    // エンコーダリセット
+    SET_POSITION = 5,   // エンコーダリセット
+    CURRENT = 6,        // 電流制御
+    VOLTAGE = 7,        // 電圧制御
+    POSITION_PD = 8,    // 位置/速度 PD + FF トルク (インピーダンス)
+    CASCADE_POS_PID = 9,   // FOCTIVE 専用
+    CASCADE_VEL_PID = 10,  // FOCTIVE 専用
+    PURE_IMPEDANCE = 11    // 上位の pos / vel / FF トルクをそのまま使う (FOCTIVE 専用)
 };
 ```
 
@@ -194,9 +217,11 @@ enum class State : uint8_t {
 ## Python でのバイナリフォーマット
 
 ```python
-AXIS_REF_FMT  = "<B7xdddddd"   # 56 bytes
-AXIS_ACT_FMT  = "<dddB7x"      # 32 bytes
-IMU_DATA_FMT  = "<14d"          # 112 bytes
+AXIS_REF_FMT  = "<B7xdddddddd"  # 72 bytes
+AXIS_ACT_FMT  = "<dddddBBB5x"   # 48 bytes
+IMU_DATA_FMT  = "<14d"           # 112 bytes
 ```
 
+フォーマット文字列をノードに手書きせず、生成された `src/python/lib/*_format.py` の
+`pack_*` / `unpack_*` と名前付きフィールドを使ってください。
 dora の `node.send_output()` で `pa.array(list(bytes), type=pa.uint8())` として送信します。

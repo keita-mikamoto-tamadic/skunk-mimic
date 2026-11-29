@@ -1,0 +1,141 @@
+/*
+ * skunk-mimic Web GUI 共通デザイン。
+ * 各ページは <link rel="stylesheet" href="/_gui/gui.css"> で読み込み、ページ固有の指定だけを自分に書く。
+ *
+ * 部品 (class):
+ *   .estop                緊急停止 (全軸サーボ OFF) ボタン。ページの最上部に置く。gui.estop() で Esc キーも結ぶ
+ *   .state                ロボットの状態表示。状態名 (OFF / STOP / READY / RUN) を class に足すと色が付く
+ *   .progress             進捗バー: <div class="progress"><div style="width:40%"></div></div>
+ *   .cmds + button.cmd    大きな操作ボタンの並び (列数はページで grid-template-columns を指定)
+ *   .bar                  状態を横に並べる 1 行
+ *   .pill                 小さな状態表示 (.ok / .err / .warn で色)
+ *   .errmsg               操作の失敗理由の表示
+ *   .note                 補足説明 (.warn で注意色)
+ *   .row + label          入力欄を横に並べる行 (ラベルは入力欄の上)
+ *   button                小さなボタン (.send = 実行 / .danger = 危険 / .active = 選択中 / .sm = 表の行用)
+ *   table.rows            行の罫線だけの表 (軸ごとの操作)。table.data = 枠線つきの表 (監視・パラメータ)
+ *   td.l / th.l           表の左寄せの列 (既定は右寄せ)
+ *   td.hl / td.bad / td.on / tr.fault   強調 / 異常 / 動作中 / フォルトの行
+ *   fieldset + legend     操作のまとまり
+ *
+ * ページ幅は :root の --page-width で変える (既定 980px。制限しないなら none)。
+ */
+
+:root {
+  color-scheme: dark;
+
+  --bg: #0f1115;         /* ページの地 */
+  --fg: #e6e6e6;         /* 文字 */
+  --muted: #9aa;         /* ラベル・表の見出し */
+  --faint: #889;         /* 補足説明 */
+  --panel: #1b1e26;      /* 入力欄・ボタンの地 */
+  --line: #2a2f3a;       /* 枠線 */
+  --pill: #222732;       /* 状態表示の地 (中立) */
+  --accent: #6cf;        /* 強調した数値・進捗 */
+  --heading: #bcd;       /* 枠・表の見出し */
+
+  --ok-bg: #1d4a36;   --ok-fg: #9f9;   --ok-line: #2c6;
+  --err-bg: #4a1d1d;  --err-fg: #f99;  --err-line: #a33;
+  --warn-bg: #4a3a1d; --warn-fg: #fc6; --warn: #c93;
+  --fault: #ff8a8a;      /* フォルト・異常値の文字 */
+
+  --estop-bg: #a11;   --estop-line: #d33; --estop-active: #c22;
+
+  --page-width: 980px;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+  margin: 1.2rem;
+  background: var(--bg);
+  color: var(--fg);
+  max-width: var(--page-width);
+}
+h1 { font-size: 1.05rem; margin: 0 0 .8rem; }
+
+/* ---- 緊急停止 ---------------------------------------------------------- */
+.estop {
+  display: block; width: 100%; padding: 1rem; margin-bottom: 1rem;
+  font: inherit; font-size: 1.2rem; font-weight: 700; color: #fff;
+  background: var(--estop-bg); border: 1px solid var(--estop-line); border-radius: 8px;
+  cursor: pointer;
+}
+.estop:active { background: var(--estop-active); }
+/* 停止指令が届かなかった (gui.estop が付ける)。見落とさないよう点滅させる */
+.estop.failed { background: #000; border-color: #ff0; color: #ff0; animation: estop-failed .5s steps(2) infinite; }
+@keyframes estop-failed { 50% { background: var(--estop-bg); } }
+
+/* ---- ロボットの状態 ---------------------------------------------------- */
+.state {
+  font-size: 1.6rem; font-weight: 700; text-align: center; letter-spacing: .15em;
+  padding: .6rem; border-radius: 8px; margin-bottom: .9rem; background: var(--pill);
+}
+.state.OFF   { background: #333;           color: #aaa; }
+.state.STOP  { background: var(--warn-bg); color: var(--warn-fg); }
+.state.READY { background: #1d3a4a;        color: var(--accent); }
+.state.RUN   { background: var(--ok-bg);   color: var(--ok-fg); }
+
+.progress { height: 10px; background: var(--pill); border-radius: 5px; margin: .2rem 0 .9rem; overflow: hidden; }
+.progress > div { height: 100%; width: 0%; background: var(--accent); transition: width .15s linear; }
+
+/* ---- ボタン ------------------------------------------------------------ */
+button {
+  font: inherit; font-size: .85rem; padding: .3rem .6rem; cursor: pointer;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
+}
+button:disabled { opacity: .35; cursor: not-allowed; }
+button.send { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-line); }
+button.send:not(:disabled):active { background: var(--ok-line); color: #022; }
+button.danger { background: var(--err-bg); color: var(--err-fg); border-color: var(--err-line); }
+button.active { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-line); }
+
+.cmds { display: grid; gap: .6rem; margin-bottom: .9rem; }
+button.cmd { padding: .9rem; font-size: 1rem; font-weight: 600; border-radius: 8px; }
+button.cmd:not(:disabled):active { background: var(--ok-line); color: #022; }
+
+/* ---- 入力欄 ------------------------------------------------------------ */
+input[type=number], input[type=text], input:not([type]), select {
+  font: inherit; font-size: .85rem; padding: .3rem .5rem;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
+}
+input[type=number], input[type=text], input:not([type]) { width: 5.6rem; font-variant-numeric: tabular-nums; }
+input:disabled, select:disabled { opacity: .5; }
+
+.row { display: flex; gap: .6rem; align-items: flex-end; flex-wrap: wrap; }
+.row > label { display: inline-flex; flex-direction: column; gap: .15rem; font-size: .8rem; color: var(--muted); }
+
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 .9rem; padding: .6rem .9rem .9rem; }
+legend { color: var(--heading); font-weight: 600; font-size: .9rem; padding: 0 .4rem; }
+
+/* ---- 状態の表示 -------------------------------------------------------- */
+.bar { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; font-size: .85rem; margin-bottom: .8rem; }
+.pill { padding: .22rem .55rem; border-radius: 5px; background: var(--pill); }
+.pill.ok   { background: var(--ok-bg);   color: var(--ok-fg); }
+.pill.err  { background: var(--err-bg);  color: var(--err-fg); }
+.pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+.sep { width: 1px; height: 1.1rem; background: var(--line); }
+
+.errmsg { color: var(--err-fg); min-height: 1.2em; margin: 0 0 .6rem; }
+.note { color: var(--faint); font-size: .78rem; margin: .2rem 0 .6rem; }
+.note.warn { color: var(--warn); }
+
+/* ---- 表 ---------------------------------------------------------------- */
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: .85rem; }
+
+table.rows th { color: var(--muted); font-weight: 600; font-size: .75rem; text-align: right; padding: .2rem .35rem; white-space: nowrap; }
+table.rows td { text-align: right; padding: .2rem .35rem; border-top: 1px solid #1f232c; white-space: nowrap; }
+table.rows th:first-child, table.rows td:first-child { text-align: left; }
+
+table.data { margin-bottom: .8rem; }
+table.data th, table.data td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: right; }
+table.data th { background: var(--panel); color: var(--heading); font-weight: 600; }
+/* 左寄せの列 (名前など) */
+table.data td.l, table.data th.l, table.rows td.l, table.rows th.l { text-align: left; }
+
+/* 表の行に並べる小さな入力欄とボタン */
+table.rows input[type=number] { width: 4.6rem; padding: .15rem .25rem; border-radius: 4px; text-align: right; }
+button.sm { padding: .15rem .5rem; border-radius: 4px; }
+
+td.hl { color: var(--accent); }
+td.bad, tr.fault td { color: var(--fault); }
+td.on { color: var(--ok-fg); }

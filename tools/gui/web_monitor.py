@@ -34,19 +34,17 @@
 
 import json
 import os
-import queue
 import shutil
 import subprocess
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # --- lib (axis_data.json 正本から自動生成) を import パスに追加 -----------------
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 sys.path.insert(0, os.path.join(PROJECT_ROOT, "src", "python"))
 from lib.axis_data_format import AXIS_ACT_SIZE, unpack_axis_act  # noqa: E402
+from lib.webgui import Broadcaster, GuiHandler, serve  # noqa: E402  共通デザインとサーバの土台
 
 PORT = int(os.environ.get("WEB_MONITOR_PORT", "8765"))
 TOPIC = os.environ.get("DORA_TOPIC", "device_control_manager/motor_status")
@@ -80,103 +78,21 @@ if _env_config:
         print(f"web_monitor: config 読み込み失敗 (無視して続行): {e}")
 
 
-class Broadcaster:
-    """SSE 購読者へ最新スナップショットを配る。スレッド安全。"""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._subs = set()      # set[queue.Queue]
-        self._latest = None     # 直近 JSON (新規接続へ即送信)
-
-    def subscribe(self):
-        q = queue.Queue(maxsize=4)
-        with self._lock:
-            self._subs.add(q)
-            latest = self._latest
-        if latest is not None:
-            q.put_nowait(latest)
-        return q
-
-    def unsubscribe(self, q):
-        with self._lock:
-            self._subs.discard(q)
-
-    def publish(self, payload: str):
-        with self._lock:
-            self._latest = payload
-            subs = list(self._subs)
-        for q in subs:
-            try:
-                q.put_nowait(payload)
-            except queue.Full:
-                try:
-                    q.get_nowait()
-                    q.put_nowait(payload)
-                except queue.Empty:
-                    pass
-
-
 BROADCAST = Broadcaster()
 
 
-# パス -> (ファイル名, Content-Type)。SCRIPT_DIR 内のみ配信 (traversal 防止)。
-STATIC = {
-    "/": ("web_monitor.html", "text/html; charset=utf-8"),
-    "/index.html": ("web_monitor.html", "text/html; charset=utf-8"),
-    "/uPlot.iife.min.js": ("uPlot.iife.min.js", "application/javascript"),
-    "/uPlot.min.css": ("uPlot.min.css", "text/css"),
-}
+class Handler(GuiHandler):
+    page = os.path.join(SCRIPT_DIR, "web_monitor.html")
+    files = {
+        "/uPlot.iife.min.js": os.path.join(SCRIPT_DIR, "uPlot.iife.min.js"),
+        "/uPlot.min.css": os.path.join(SCRIPT_DIR, "uPlot.min.css"),
+    }
 
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_GET(self):
-        if self.path == "/stream":
-            self._serve_stream()
-        elif self.path in STATIC:
-            fname, ctype = STATIC[self.path]
-            self._serve_static(fname, ctype)
-        else:
-            self.send_error(404)
-
-    def _serve_static(self, fname, ctype):
-        try:
-            with open(os.path.join(SCRIPT_DIR, fname), "rb") as f:
-                body = f.read()
-        except OSError:
-            self.send_error(500, f"{fname} not found")
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _serve_stream(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
-        q = BROADCAST.subscribe()
-        try:
-            while True:
-                payload = q.get()
-                self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        finally:
-            BROADCAST.unsubscribe(q)
-
-
-def serve_http():
-    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    httpd.daemon_threads = True
-    print(f"web_monitor: http://0.0.0.0:{PORT}/  (SSE: /stream)")
-    httpd.serve_forever()
+    def get(self, path):
+        if path == "/stream":
+            self.send_events(BROADCAST)
+            return True
+        return None
 
 
 def decode_axes(raw: bytes):
@@ -257,7 +173,7 @@ def stream_loop():
 
 
 def main():
-    threading.Thread(target=serve_http, daemon=True).start()
+    serve(Handler, PORT, "web_monitor")
     stream_loop()
 
 

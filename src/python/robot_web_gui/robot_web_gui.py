@@ -21,13 +21,11 @@ RUN ゲート (READY 補間完了まで RUN 不可):
   ROBOT_CONFIG         robot_config JSON (相対パスはリポジトリルート基準)
 """
 
-import json
 import os
 import queue
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pyarrow as pa
 from dora import Node
@@ -35,12 +33,11 @@ from dora import Node
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.enum_def import State, StateCommand  # noqa: E402
 from lib.sensor_data_format import unpack_imu_data  # noqa: E402
-from lib import robot_config  # noqa: E402
+from lib.webgui import GuiHandler, load_robot_config, serve  # noqa: E402
 
 PORT = int(os.environ.get("ROBOT_WEB_GUI_PORT", "8766"))
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 HTML_PATH = os.path.join(SCRIPT_DIR, "robot_web_gui.html")
-PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
 
 # READY 補間完了判定のマージン [s] (interp は motor_status tick 駆動 ≒ 壁時計)
 READY_MARGIN_S = 0.3
@@ -60,14 +57,11 @@ CMD_NAMES = {
 
 
 def _load_config():
-    path = os.environ.get("ROBOT_CONFIG", "")
-    if path:
-        if not os.path.isabs(path):
-            path = os.path.join(PROJECT_ROOT, path)
-        try:
-            return robot_config.load_from_file(path)
-        except (OSError, KeyError, ValueError, json.JSONDecodeError) as e:
-            print(f"[robot_web_gui] ROBOT_CONFIG 読込失敗: {e}")
+    # ROBOT_CONFIG が無い・読めないときは名前と補間時間を既定値で動かす (操作はできる)
+    try:
+        return load_robot_config()
+    except (OSError, KeyError, ValueError) as e:   # json.JSONDecodeError は ValueError
+        print(f"[robot_web_gui] ROBOT_CONFIG 読込失敗: {e}")
     return None
 
 
@@ -179,58 +173,19 @@ class GuiState:
 GUI = GuiState()
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+class Handler(GuiHandler):
+    page = HTML_PATH
 
-    def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            self._serve_html()
-        elif self.path == "/status":
-            self._json(200, GUI.snapshot())
-        else:
-            self.send_error(404)
+    def get(self, path):
+        if path == "/status":
+            return GUI.snapshot()
+        return None
 
-    def do_POST(self):
-        if self.path != "/cmd":
-            self.send_error(404)
-            return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length) or b"{}")
-            GUI.request(body.get("cmd", ""))
-        except (ValueError, TypeError, json.JSONDecodeError, queue.Full) as e:
-            self._json(409, {"ok": False, "error": str(e)})
-            return
-        self._json(200, {"ok": True})
-
-    def _serve_html(self):
-        try:
-            with open(HTML_PATH, "rb") as fp:
-                body = fp.read()
-        except OSError:
-            self.send_error(500, "robot_web_gui.html not found")
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code, obj):
-        body = json.dumps(obj).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-def serve_http():
-    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    httpd.daemon_threads = True
-    print(f"robot_web_gui: http://0.0.0.0:{PORT}/")
-    httpd.serve_forever()
+    def post(self, path, body):
+        if path != "/cmd":
+            return None
+        GUI.request(body.get("cmd", ""))   # 受け付けない操作は ValueError → 409 で理由を返す
+        return {"ok": True}
 
 
 def send_cmd(node, cmd: StateCommand):
@@ -238,7 +193,7 @@ def send_cmd(node, cmd: StateCommand):
 
 
 def main():
-    threading.Thread(target=serve_http, daemon=True).start()
+    serve(Handler, PORT, "robot_web_gui")
     node = Node("robot_web_gui")
     print(f"[robot_web_gui] ready: {ROBOT_NAME} (interp {INTERP_TIME}s)")
     # `for event in node` (無期限 recv) ではなく timeout 付きで回す:

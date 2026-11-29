@@ -52,6 +52,7 @@ nodes:
     outputs:
       - motor_commands
       - state_status
+      - rcm_status   # RcmStatus: READY 進捗・拒否理由・停止理由 (state_status の詳細版)
 
   - id: stabilizer
     path: ../src/cpp/node/stabilizer/build/stabilizer

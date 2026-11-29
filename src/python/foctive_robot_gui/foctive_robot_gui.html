@@ -7,80 +7,45 @@
 <!--
   FOCTIVE ロボット操作 GUI。foctive_robot_gui.py (同一オリジン) に POST で操作を送り、
   GET /status (10Hz ポーリング) の状態だけを描画する (自前で遷移を推測しない)。
-  状態機械と補間軌道は rsarm_controller が持つ (このページもノードも指令値は作らない)。
-  ボタンの有効/無効は rsarm_controller の遷移ガードをミラー:
-    サーボON: OFF のみ / READY STEP1: STOP のみ / READY STEP2: STEP1 完了のみ /
-    RUN: STEP2 完了のみ / STOP: OFF 以外 /
+  状態 (OFF / STOP / READY / RUN) は robot_control_manager (RCM) が、RUN の動き方は rsarm_controller が持つ。
+  このページもノードも指令値は作らず、操作を受け付けるかどうかも決めない。受け付けられなかった理由は
+  /status の error に出る。
+  ボタンの有効/無効は、押しても受け付けられない操作を押せなくしているだけ (RCM の状態から決める):
+    サーボON: OFF のみ / READY: STOP のみ / RUN: READY 完了のみ / STOP: OFF 以外 /
     サーボOFF: 常時 (Esc キーでも可)
 -->
+<link rel="stylesheet" href="/_gui/gui.css">
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; margin: 1.2rem; background:#0f1115; color:#e6e6e6; max-width:980px; }
-  h1 { font-size: 1.05rem; margin:0 0 .8rem; }
-  .off { width:100%; padding:1rem; font-size:1.2rem; font-weight:700; color:#fff;
-         background:#a11; border:1px solid #d33; border-radius:8px; cursor:pointer; margin-bottom:1rem; }
-  .off:active { background:#c22; }
-  #state { font-size:1.6rem; font-weight:700; text-align:center; padding:.6rem;
-           border-radius:8px; background:#222732; margin-bottom:.9rem; letter-spacing:.15em; }
-  #state.OFF   { background:#333;    color:#aaa; }
-  #state.STOP  { background:#4a3a1d; color:#fc6; }
-  #state.READY { background:#1d3a4a; color:#6cf; }
-  #state.RUN   { background:#1d4a36; color:#9f9; }
-  .grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:.6rem; margin-bottom:.9rem; }
-  button { font: inherit; }
-  button.cmd { padding:.9rem; font-size:1rem; font-weight:600; border-radius:8px; cursor:pointer;
-               background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a; }
-  button.cmd:not(:disabled):active { background:#2c6; color:#022; }
-  button:disabled { opacity:.35; cursor:not-allowed; }
-  #progress-wrap { height:10px; background:#222732; border-radius:5px; margin:.2rem 0 .9rem; overflow:hidden; }
-  #progress { height:100%; width:0%; background:#6cf; transition:width .1s linear; }
-  .bar { display:flex; gap:.7rem; align-items:center; font-size:.85rem; flex-wrap:wrap; margin-bottom:.8rem; }
-  .pill { padding:.22rem .55rem; border-radius:5px; background:#4a1d1d; color:#f99; }
-  .pill.ok { background:#1d4a36; color:#9f9; }
-  #err { color:#f99; min-height:1.2em; margin-bottom:.6rem; }
-  .note { color:#889; font-size:.78rem; margin:.2rem 0 .6rem; }
-  fieldset { border:1px solid #2a2f3a; border-radius:8px; margin:0 0 .9rem; padding:.6rem .8rem; }
-  legend { color:#9aa; font-size:.85rem; }
-  .mode label { margin-right:1.2rem; cursor:pointer; }
-  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:.85rem; }
-  th { color:#9aa; font-weight:600; font-size:.75rem; text-align:right; padding:.2rem .35rem; white-space:nowrap; }
-  th:first-child, td:first-child { text-align:left; }
-  td { text-align:right; padding:.2rem .35rem; border-top:1px solid #1f232c; white-space:nowrap; }
-  td.hl { color:#6cf; }
-  td.bad { color:#f99; }
-  input[type=number] { width:4.6rem; background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
-                       border-radius:4px; padding:.15rem .25rem; font: inherit; text-align:right; }
-  button.sm { padding:.15rem .5rem; background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
-              border-radius:4px; cursor:pointer; }
-  .dbg { display:none; }
-  body.debug .dbg { display:table-cell; }
-  .sinc { display:none; }
-  body.sin .sinc { display:table-cell; }
-  td.on { color:#9f9; }
+  /* 共通デザイン (/_gui/gui.css = src/python/lib/webgui/static/) に無い、このページ固有の指定だけ */
+  .cmds { grid-template-columns: repeat(4, 1fr); }
+  .mode label { margin-right: 1.2rem; cursor: pointer; }
+  /* debug / debug-sin モードの列は、そのモードのときだけ出す */
+  .dbg, .sinc { display: none; }
+  body.debug .dbg, body.sin .sinc { display: table-cell; }
 </style>
 </head>
 <body>
 <h1 id="title">foctive robot gui</h1>
 
-<button class="off" id="servo_off">■ 全軸サーボOFF (緊急 / Esc)</button>
+<button class="estop" id="servo_off">■ 全軸サーボOFF (緊急 / Esc)</button>
 
-<div id="state">----</div>
-<div id="progress-wrap"><div id="progress"></div></div>
+<div id="state" class="state">----</div>
+<div class="progress"><div id="progress"></div></div>
 
-<div class="grid">
-  <button class="cmd" id="servo_on">サーボON</button>
-  <button class="cmd" id="ready1">READY STEP1<br><small>scale 0.3/0.1 で初期姿勢へ</small></button>
-  <button class="cmd" id="ready2">READY STEP2<br><small>kp/kd scale → 既定値</small></button>
+<div class="cmds">
+  <button class="cmd" id="servo_on">サーボON<br><small>その場で保持</small></button>
+  <button class="cmd" id="ready">READY<br><small>初期姿勢へ</small></button>
   <button class="cmd" id="run">RUN</button>
-  <button class="cmd" id="stop">STOP (現在位置で保持)</button>
+  <button class="cmd" id="stop">STOP<br><small>現在位置で保持</small></button>
 </div>
 
 <div class="bar">
-  <span class="pill" id="link-status">motor_status</span>
-  <span class="pill" id="link-rsarm">rsarm_controller</span>
+  <span class="pill err" id="link-status">motor_status</span>
+  <span class="pill err" id="link-rcm">robot_control_manager</span>
+  <span class="pill err" id="link-rsarm">rsarm_controller</span>
   <span>last: <b id="last">-</b></span>
 </div>
-<div id="err"></div>
+<div id="err" class="errmsg"></div>
 
 <fieldset class="mode">
   <legend>RUN モード (RUN 以外で切替)</legend>
@@ -98,7 +63,7 @@
 
 <p class="note" id="ready-note"></p>
 
-<table>
+<table class="rows">
   <thead>
     <tr>
       <th>軸</th><th>実測 [rad]</th><th>[deg]</th><th>vel</th><th>torq</th><th>fault</th>
@@ -124,8 +89,9 @@
     </tr>
   </tfoot>
 </table>
-<p class="note">kp/kd scale は 0.1 刻み (0〜2)。READY 完了後・STOP・RUN で変更でき、READY STEP1 開始で既定値 (robot_config の軸ごとの kp_scale / kd_scale) に戻る。
-  debug の軌道は rsarm_controller が 3 ms 刻みで作る最小ジャーク (5 次多項式)。移動中に目標を変えても
+<p class="note">kp/kd scale は 0〜2。STOP・READY 完了後・RUN で変更でき、READY 開始とサーボ ON で既定値 (robot_config の軸ごとの kp_scale / kd_scale) に戻る。
+  STOP / READY 中は RCM が、RUN 中は rsarm_controller がその値を使う。<br>
+  debug の軌道は rsarm_controller が制御周期ごとに作る最小ジャーク (5 次多項式)。移動中に目標を変えても
   速度・加速度を引き継いで再計画する。目標位置は機械リミット内にクランプし、ピーク速度が
   RSARM_DEBUG_MAX_VEL (既定 1.0 rad/s) を超える所要時間は自動で延長する。<br>
   debug-sin は「開始を押した時の指令位置」と「反対側の端」の間を、指定の周期で往復し続ける
@@ -133,26 +99,27 @@
   端は機械リミット内にクランプし、ピーク速度 π·|幅|/T が上限を超える周期は自動で延長する。
   kp/kd scale は再生中も変更できる。</p>
 
+<script src="/_gui/gui.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-let S = null, built = false, gravDirty = false;
+const $ = gui.$;
+let S = null, built = false, gravDirty = false, statusErr = false;
 const dirty = new Set();   // 編集中 (未送信) の debug 入力欄 id
 
 function setErr(msg) { $("err").textContent = msg || ""; }
 
+// 操作を送る。受け付けられなかった理由 (遷移ガードなど) はエラー欄に出す
 async function post(path, body) {
   try {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify(body) });
-    const j = await r.json();
-    setErr(j.ok ? "" : j.error);
+    const j = await gui.post(path, body);
+    setErr("");
     return j;
-  } catch (e) { setErr(String(e)); return { ok: false }; }
+  } catch (e) { setErr(e.message); return { ok: false }; }
 }
 
 const cmd = name => post("/cmd", { cmd: name });
-for (const id of ["servo_off", "servo_on", "ready1", "ready2", "run", "stop"]) $(id).onclick = () => cmd(id);
-document.addEventListener("keydown", e => { if (e.key === "Escape") cmd("servo_off"); });
+for (const id of ["servo_on", "ready", "run", "stop"]) $(id).onclick = () => cmd(id);
+// 緊急停止 (ボタン / Esc)。届かなかったらボタン自体で知らせる。他のページの停止ボタンもこのノードを呼ぶ
+gui.estop($("servo_off"), () => gui.post("/cmd", { cmd: "servo_off" }), { esc: true });
 for (const r of document.querySelectorAll("input[name=mode]"))
   r.onchange = async () => { await post("/mode", { mode: r.value }); poll(); };
 
@@ -217,25 +184,26 @@ function render() {
   if (!built) buildTable();
   $("title").textContent = `foctive robot gui — ${S.robot_name}`;
   const st = $("state");
-  st.textContent = S.state !== "READY" ? S.state
-    : S.ready_done ? "READY ✓"
-    : `READY STEP${S.ready_stage}` + (S.ready_stage === 1 && S.step1_done ? " ✓" : "");
-  st.className = S.state;
+  st.textContent = S.state === "READY" && S.ready_done ? "READY ✓" : S.state;
+  st.className = "state " + S.state;
   $("progress").style.width = `${(S.state === "READY" ? S.ready_progress : S.state === "RUN" ? 1 : 0) * 100}%`;
   $("ready-note").textContent =
-    `READY STEP1: kp_scale 0.3 / kd_scale 0.1 で初期姿勢へ ${S.interpolation_time}s (到達後その scale で保持)`
-    + ` → STEP2: kp/kd scale を既定値 (robot_config) へ ${S.ramp_time}s (scale は FOCTIVE パラメータ imp_kp / imp_kd に乗算)`;
+    `READY: 今の保持位置から初期姿勢へ ${S.interpolation_time}s (最小ジャーク軌道、kp/kd scale は robot_config の既定値。`
+    + ` scale は FOCTIVE パラメータ imp_kp / imp_kd に乗算)。完了すると RUN できる`;
 
-  $("servo_on").disabled = S.state !== "OFF" || !S.status_ok || !S.arm_ok;
-  $("ready1").disabled = S.state !== "STOP";
-  $("ready2").disabled = !(S.state === "READY" && S.ready_stage === 1 && S.step1_done);
+  $("servo_on").disabled = S.state !== "OFF" || !S.status_ok;
+  $("ready").disabled = S.state !== "STOP" || S.hold_pending;
   $("run").disabled = !(S.state === "READY" && S.ready_done);
-  $("stop").disabled = S.state === "OFF";
+  $("stop").disabled = S.state === "OFF" || S.state === "----";
 
-  $("link-status").className = "pill" + (S.status_ok ? " ok" : "");
-  $("link-rsarm").className = "pill" + (S.arm_ok ? " ok" : "");
+  $("link-status").className = "pill " + (S.status_ok ? "ok" : "err");
+  $("link-rcm").className = "pill " + (S.rcm_ok ? "ok" : "err");
+  $("link-rsarm").className = "pill " + (S.arm_ok ? "ok" : "err");
   $("last").textContent = S.last_cmd;
+  // RCM / rsarm_controller が受け付けなかった操作や停止理由 (無ければ送信時のエラー表示を消さない)
   if (S.error) setErr(S.error);
+  else if (statusErr) setErr("");
+  statusErr = !!S.error;
 
   for (const r of document.querySelectorAll("input[name=mode]")) {
     r.checked = r.value === S.mode;
@@ -252,13 +220,14 @@ function render() {
     $(`trq${i}`).textContent = fx(a.torq, 2);
     $(`flt${i}`).textContent = a.fault === null ? "--" : a.fault;
     $(`flt${i}`).className = a.fault ? "bad" : "";
-    $(`cmd${i}`).textContent = S.state === "OFF" ? "--" : fx(a.cmd_pos);
-    $(`grv${i}`).textContent = S.state === "OFF" ? "--" : fx(a.grav_torq);
-    $(`ckp${i}`).textContent = S.state === "OFF" ? "--" : `${fx(a.cmd_kp, 2)} / ${fx(a.cmd_kd, 2)}`;
+    // 指令・ゲインは RCM が送っている値 (サーボ OFF の軸は "--")。重力補償は rsarm_controller が計算中の値
+    $(`cmd${i}`).textContent = fx(a.cmd_pos);
+    $(`grv${i}`).textContent = fx(a.grav_torq);
+    $(`ckp${i}`).textContent = a.cmd_kp === null ? "--" : `${fx(a.cmd_kp, 2)} / ${fx(a.cmd_kd, 2)}`;
     for (const k of ["kp", "kd"]) {
       const el = $(`${k}${i}`);
       el.disabled = !S.gain_editable;
-      if (document.activeElement !== el) el.value = a[k].toFixed(1);
+      if (document.activeElement !== el) el.value = a[k].toFixed(2);
     }
     // debug 欄は未編集ならサーバの目標に追従 (RUN 開始時は現在の指令位置 = 初期姿勢)。所要時間は入力のまま
     const srv = { dp: a.dbg_target.toFixed(3), dt: a.dbg_torq.toFixed(2) };
@@ -283,12 +252,13 @@ function render() {
 
 async function poll() {
   try {
-    const r = await fetch("/status");
-    S = await r.json();
-    render();
+    S = await gui.get("/status");
   } catch (e) {
-    $("link-status").className = "pill";
+    // GUI サーバ (このノード) に届かない
+    for (const id of ["link-status", "link-rcm", "link-rsarm"]) $(id).className = "pill err";
+    return;
   }
+  render();
 }
 setInterval(poll, 100);
 poll();

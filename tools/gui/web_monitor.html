@@ -13,35 +13,24 @@
     - 時間窓: 5/10/30/60s 切替 (ライブ追従)
     - Pause: 追従停止 → ドラッグで範囲ズーム / ダブルクリックでリセット
 -->
+<link rel="stylesheet" href="/_gui/gui.css">
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; margin: 1.2rem; background:#0f1115; color:#e6e6e6; }
-  h1 { font-size: 1.05rem; margin:0 0 .7rem; }
-  .bar { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; margin-bottom:.8rem; }
-  #status { padding:.22rem .55rem; border-radius:5px; background:#222732; font-size:.8rem; }
-  #status.ok { background:#1d4a36; color:#9f9; }
-  #status.err { background:#4a1d1d; color:#f99; }
-  #rate { color:#7cc4ff; font-variant-numeric:tabular-nums; font-size:.85rem; }
-  button, select { background:#1b1e26; color:#dbe; border:1px solid #2a2f3a; border-radius:5px;
-                   padding:.25rem .6rem; font-size:.82rem; cursor:pointer; }
-  button.active { background:#1d4a36; color:#9f9; border-color:#2c6; }
-  .fields { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; font-size:.82rem; }
-  .fields label { display:inline-flex; gap:.25rem; align-items:center; cursor:pointer; }
-  .sep { width:1px; height:1.1rem; background:#2a2f3a; }
-  table { border-collapse:collapse; width:100%; max-width:820px; margin-bottom:1rem; }
-  th, td { border:1px solid #2a2f3a; padding:.4rem .65rem; text-align:right; font-variant-numeric:tabular-nums; }
-  th { background:#1b1e26; color:#bcd; font-weight:600; }
-  td:first-child, th:first-child { text-align:center; color:#9aa; }
-  tr.fault td { color:#ff8a8a; }
-  #chart { width:100%; }
-  .uplot { width:100%; }
+  /* 共通デザイン (/_gui/gui.css = src/python/lib/webgui/static/) に無い、このページ固有の指定だけ */
+  :root { --page-width: none; }
+  #rate { color: var(--accent); font-variant-numeric: tabular-nums; font-size: .85rem; }
+  .fields { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; font-size: .82rem; }
+  .fields label { display: inline-flex; gap: .25rem; align-items: center; cursor: pointer; }
+  table.data { max-width: 820px; margin-bottom: 1rem; }
+  table.data td:first-child, table.data th:first-child { text-align: center; color: var(--muted); }
+  #chart { width: 100%; }
+  .uplot { width: 100%; }
 </style>
 </head>
 <body>
 <h1>dora motor monitor</h1>
 
 <div class="bar">
-  <span id="status">connecting…</span>
+  <span id="status" class="pill">connecting…</span>
   <span id="rate"></span>
   <span class="sep"></span>
   <button id="pause">⏸ Pause</button>
@@ -59,7 +48,7 @@
   <button id="clear">Clear</button>
 </div>
 
-<table>
+<table class="data">
   <thead><tr>
     <th>axis</th><th>position [rad]</th><th>velocity [rad/s]</th>
     <th>torque [Nm]</th><th>i_d [A]</th><th>i_q [A]</th><th>fault</th>
@@ -88,7 +77,7 @@ const fieldShow = Object.fromEntries(FIELDS.map(f => [f, !DEFAULT_HIDDEN.has(f)]
 // ---- 数値テーブル (従来) ---------------------------------------------
 let latest = [], tableQueued = false;
 let msgCount = 0, lastRateT = performance.now();
-function setStatus(s, cls){ const e = $("status"); e.textContent = s; e.className = cls || ""; }
+function setStatus(s, cls){ const e = $("status"); e.textContent = s; e.className = "pill " + (cls || ""); }
 function queueTable(){
   if (tableQueued) return; tableQueued = true;
   requestAnimationFrame(() => {

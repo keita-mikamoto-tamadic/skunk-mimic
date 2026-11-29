@@ -3,28 +3,27 @@
 <head>
 <meta charset="utf-8">
 <title>RSARM teleop</title>
+<link rel="stylesheet" href="/_gui/gui.css">
 <style>
-  body { background:#15181c; color:#d8dee4; font-family:system-ui,sans-serif; margin:16px; }
-  h1 { font-size:1.1rem; margin:0 0 10px; }
-  #status { color:#9aa4ae; font-size:0.9rem; white-space:pre; margin-bottom:8px; }
-  canvas { background:#0d0f12; border:1px solid #2a2f36; border-radius:6px; }
-  #views { display:flex; flex-direction:column; gap:12px; align-items:flex-start; }
-  #cam { border:1px solid #2a2f36; border-radius:6px; max-width:100%; }
-  #legend { color:#9aa4ae; font-size:0.8rem; margin-top:6px; }
-  kbd { background:#2a2f36; border-radius:4px; padding:1px 6px; }
-  #rec { margin:0 0 10px; }
-  #rec button { font-size:0.95rem; padding:6px 14px; margin-right:8px; border-radius:6px;
-                border:1px solid #2a2f36; background:#20252b; color:#d8dee4; cursor:pointer; }
-  #rec button:disabled { opacity:0.35; cursor:default; }
-  #b_start:not(:disabled) { border-color:#e05d5d; color:#ff8a8a; }
-  #b_goal:not(:disabled)  { border-color:#4caf50; color:#8fdf92; }
-  #recinfo { color:#9aa4ae; font-size:0.9rem; margin-left:6px; }
-  .on { color:#ff8a8a; }
+  /* 共通デザイン (/_gui/gui.css = src/python/lib/webgui/static/) に無い、このページ固有の指定だけ */
+  #status { color: var(--muted); font-size: .9rem; white-space: pre; margin-bottom: .5rem; }
+  #views { display: flex; flex-direction: column; gap: .75rem; align-items: flex-start; }
+  canvas { background: #0b0d10; border: 1px solid var(--line); border-radius: 6px; }
+  #cam { border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+  #legend { color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+  kbd { background: var(--line); border-radius: 4px; padding: 1px 6px; }
+  /* デモ記録のボタン */
+  #rec { margin: 0 0 .6rem; }
+  #rec button { font-size: .95rem; padding: .4rem .9rem; margin-right: .5rem; border-radius: 6px; }
+  #b_start:not(:disabled) { border-color: #e05d5d; color: var(--fault); }
+  #b_goal:not(:disabled)  { border-color: #4caf50; color: #8fdf92; }
+  #recinfo { color: var(--muted); font-size: .9rem; margin-left: .4rem; }
+  .on { color: var(--fault); }
 </style>
 </head>
 <body>
 <h1>RSARM テレオペ (dora)</h1>
-<button id="b_off" onclick="servoOff()" style="width:100%;padding:.8rem;margin-bottom:.6rem;font-size:1.1rem;font-weight:700;color:#fff;background:#a11;border:1px solid #d33;border-radius:8px;cursor:pointer">■ 全軸サーボOFF (緊急 / Esc)</button>
+<button class="estop" id="b_off">■ 全軸サーボOFF (緊急 / Esc)</button>
 <div id="rec">
   <button id="b_start" onclick="post('/start')">● スタート</button>
   <button id="b_goal"  onclick="post('/goal')" disabled>■ ゴール (保存)</button>
@@ -42,16 +41,13 @@
   — 緑 = TCP (軌跡付き) / 橙十字 = 目標 / 青四角 = 箱 (シム真値 / RealSense) / 白円 = 到達半径。上 = +x [m]
   <br>カメラ画像の印 = 箱の推定位置: 緑 = 検出中 (線は向き) / 赤 = ロスト中 (最後の位置)
 </div>
+<script src="/_gui/gui.js"></script>
 <script>
-function post(p) { fetch(p, { method: "POST" }).catch(() => {}); }
-// 緊急サーボ OFF: 状態機械の操作パネル (foctive_robot_gui、別ポート) へ直接送る。
-// 別オリジンなので no-cors (応答は読めないが送信はされる。あちらは本文の JSON だけ見る)
-function servoOff() {
-  held.clear();
-  fetch(`http://${location.hostname}:__ROBOT_GUI_PORT__/cmd`,
-        { method: "POST", mode: "no-cors", body: JSON.stringify({ cmd: "servo_off" }) }).catch(() => {});
-}
-addEventListener("keydown", e => { if (e.key === "Escape") servoOff(); });
+function post(p) { gui.post(p).catch(() => {}); }
+// 緊急サーボ OFF (ボタン / Esc): 停止を出すのは状態機械の操作パネル (foctive_robot_gui、別ポート) だけ
+// なので、そこへ頼む。届かなかったら (あちらが落ちている等) ボタン自体が点滅して知らせる
+const sendServoOff = gui.estopOn("__ROBOT_GUI_PORT__");
+gui.estop(gui.$("b_off"), () => { held.clear(); return sendServoOff(); }, { esc: true });
 
 const cv = document.getElementById("plot"), cx = cv.getContext("2d");
 let trail = [];
@@ -66,8 +62,7 @@ addEventListener("keyup",   e => { const k = KEYS[e.key]; if (k) { held.delete(k
 addEventListener("blur",    () => held.clear());
 function axis(p, m) { return (held.has(p) ? 1 : 0) - (held.has(m) ? 1 : 0); }
 setInterval(() => {
-  fetch("/drive", { method: "POST", body: JSON.stringify(
-    { x: axis("+x","-x"), y: axis("+y","-y"), z: axis("+z","-z") }) }).catch(() => {});
+  gui.post("/drive", { x: axis("+x","-x"), y: axis("+y","-y"), z: axis("+z","-z") }).catch(() => {});
 }, 100);
 
 // --- カメラ画像 (MJPEG)。画像が届いている間だけ繋ぐ (止まったら外し、戻ったら繋ぎ直す) ---
@@ -81,7 +76,7 @@ function setCamera(on) {
 // --- 状態ポーリング + 描画 ---
 async function poll() {
   let st;
-  try { st = await (await fetch("/state")).json(); }
+  try { st = await gui.get("/state"); }
   catch (e) { document.getElementById("status").textContent = "接続なし"; setCamera(false); return; }
   setCamera(!!st.camera);
   if (!st.tcp) { document.getElementById("status").textContent = "tcp_state 待ち…"; return; }

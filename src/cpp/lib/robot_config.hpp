@@ -1,8 +1,20 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "enum_def.hpp"
+
+// READY (初期姿勢への移動) の間、この軸を補間せずに保持するための指令。
+// 連続回転する車輪のように「initial_position へ動かす」意味が無い軸に付ける
+// (mimic の車輪: VELOCITY / kp 0 / kd 20 で速度 0 を保つ)。
+struct ReadyHold {
+  MotorState motor_state;   // "motor_state": MotorState の名前 (例 "VELOCITY")
+  double kp_scale;
+  double kd_scale;
+};
 
 struct AxisConfig {
   int index;
@@ -17,8 +29,12 @@ struct AxisConfig {
   double velocity_limit;
   double accel_limit;
   double torque_limit;
-  double kp_scale;          // 既定の kp_scale (default 1.0)。rsarm_controller が READY 完了後に使う
-  double kd_scale;          // 既定の kd_scale (default 0.5)。同上 (FOCTIVE の imp_kp / imp_kd に乗算)
+  double kp_scale;          // 既定の kp_scale (default 1.0)。RCM が SERVO_ON 直後の STOP と READY で使う
+                            //   (RUN 中は run_command の値)。rsarm_controller も READY 完了後に使う
+  double kd_scale;          // 既定の kd_scale (default 1.0)。同上 (AxisRef.kv_scale = moteus の kd_scale /
+                            //   FOCTIVE の imp_kd に乗算)
+  std::optional<ReadyHold> ready_hold;  // "ready_hold": {"motor_state","kp_scale","kd_scale"} (default: なし)。
+                            //   あれば RCM は READY でこの軸を補間せず、この指令 (ref_val 0) を出す
 
   // ゼロ点セット (SET_POSITION) で注入する角度 = 押し当てる側のストッパー角
   double ResetLimit() const { return reset_at_max ? mech_lim_max : mech_lim_min; }
@@ -32,6 +48,17 @@ struct RobotConfig {
   std::string transport;    // "socketcan" or "dummy"
   std::string protocol;     // "moteus" or "foctive" (default: "moteus")
   std::string controller;   // "angle_pid" etc. (default: "angle_pid")
+  // RCM が自分で作る指令 (STOP の保持・READY の移動) の MotorState。"rcm_motor_state": MotorState の名前。
+  //   未指定 (default): モータ側のプロファイルに任せる。STOP = MotorState::STOP (ドライバの保持)、
+  //                     READY = POSITION の線形補間、RUN の run_command は MotorState を問わない
+  //   指定 (例 "PURE_IMPEDANCE"): RCM が軌道を持つ。STOP = 入った瞬間の位置をこの MotorState で保持、
+  //                     READY = 最小ジャーク軌道 (速度参照つき)、RUN はこの MotorState の run_command
+  //                     だけを通す。ff_torque 入力 (重力補償など) を指令に足す
+  //   FOCTIVE は制御モード間の直接遷移を無視するので、STOP / READY / RUN を 1 つの MotorState に
+  //   揃える必要がある (protocol: foctive では必須)
+  std::optional<MotorState> rcm_motor_state;
+  double run_command_timeout;  // RUN でパススルー中に run_command がこの秒数途絶えたら RCM が STOP へ落とす
+                            //   (default 0 = 無効)
   std::array<double, 3> imu_mount_rpy_deg;  // IMU 取り付け回転 RPY [deg]
                             //   v_robot = Rz(yaw)·Ry(pitch)·Rx(roll) · v_imu
                             //   (default: {0,0,0} = ロボット座標系と一致)

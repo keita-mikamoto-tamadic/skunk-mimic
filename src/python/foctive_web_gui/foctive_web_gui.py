@@ -38,7 +38,6 @@ import struct
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pyarrow as pa
 from dora import Node
@@ -51,7 +50,7 @@ from lib.axis_data_format import (  # noqa: E402  自動生成(axis_data.json �
     PARAM_SCALARS_WIRE_REPR,
     CaptureRequest, pack_capture_request, unpack_capture_result,
 )
-from lib import robot_config  # noqa: E402
+from lib.webgui import Broadcaster, GuiHandler, load_robot_config, serve  # noqa: E402
 
 PORT = int(os.environ.get("FOCTIVE_WEB_GUI_PORT", "8780"))
 CONTROL_ENABLED = os.environ.get("FOCTIVE_WEB_GUI_CONTROL", "1") != "0"
@@ -99,14 +98,7 @@ INT_PARAM_INDICES = {i for n, i in PARAM_SCALARS_WIRE_INDEX.items()
                      if PARAM_SCALARS_WIRE_REPR[n] != "float" and i != LUT_INDEX}
 
 
-def _load_config():
-    path = os.environ.get("ROBOT_CONFIG", "robot_config/foctive_motor_test.json")
-    if not os.path.isabs(path):
-        path = os.path.join(PROJECT_ROOT, path)
-    return robot_config.load_from_file(path)
-
-
-CFG = _load_config()
+CFG = load_robot_config("robot_config/foctive_motor_test.json")
 AXES = CFG.axes
 AXIS_COUNT = len(AXES)
 
@@ -225,50 +217,7 @@ SHARED = Shared()
 ENABLE_Q = queue.Queue(maxsize=16)   # bool (開始/停止)。送信は node スレッド
 
 
-class Broadcaster:
-    """SSE 購読者へ最新スナップショットを配る (web_monitor と同じ)。"""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._subs = set()
-        self._latest = None
-
-    def subscribe(self):
-        q = queue.Queue(maxsize=4)
-        with self._lock:
-            self._subs.add(q)
-            latest = self._latest
-        if latest is not None:
-            q.put_nowait(latest)
-        return q
-
-    def unsubscribe(self, q):
-        with self._lock:
-            self._subs.discard(q)
-
-    def publish(self, payload):
-        with self._lock:
-            self._latest = payload
-            subs = list(self._subs)
-        for q in subs:
-            try:
-                q.put_nowait(payload)
-            except queue.Full:
-                try:
-                    q.get_nowait()
-                    q.put_nowait(payload)
-                except queue.Empty:
-                    pass
-
-
-BROADCAST = Broadcaster()
-
-STATIC = {
-    "/": (SCRIPT_DIR, "foctive_web_gui.html", "text/html; charset=utf-8"),
-    "/index.html": (SCRIPT_DIR, "foctive_web_gui.html", "text/html; charset=utf-8"),
-    "/uPlot.iife.min.js": (UPLOT_DIR, "uPlot.iife.min.js", "application/javascript"),
-    "/uPlot.min.css": (UPLOT_DIR, "uPlot.min.css", "text/css"),
-}
+BROADCAST = Broadcaster()   # motor_status のスナップショットを SSE (/stream) で配る
 
 
 def config_json():
@@ -291,63 +240,53 @@ def config_json():
     }
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+class Handler(GuiHandler):
+    page = os.path.join(SCRIPT_DIR, "foctive_web_gui.html")
+    files = {
+        "/uPlot.iife.min.js": os.path.join(UPLOT_DIR, "uPlot.iife.min.js"),
+        "/uPlot.min.css": os.path.join(UPLOT_DIR, "uPlot.min.css"),
+    }
 
-    def do_GET(self):
-        if self.path == "/stream":
-            self._serve_stream()
-        elif self.path == "/config":
-            self._json(200, config_json())
-        elif self.path in STATIC:
-            self._serve_static(*STATIC[self.path])
-        else:
-            self.send_error(404)
+    def get(self, path):
+        if path == "/stream":
+            self.send_events(BROADCAST)
+            return True
+        if path == "/config":
+            return config_json()
+        return None
 
-    def do_POST(self):
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length) or b"{}")
-        except (ValueError, json.JSONDecodeError) as e:
-            self._json(400, {"ok": False, "error": str(e)})
-            return
-        if self.path == "/cmd":
-            self._post_cmd(body)
-        elif self.path == "/settings":
-            self._post_settings(body)
-        elif self.path == "/enable":
-            self._post_enable(body)
-        else:
-            self.send_error(404)
+    def post(self, path, body):
+        # 各 _post_* は応答の内容、または (状態コード, 内容) を返す
+        if path == "/cmd":
+            return self._post_cmd(body)
+        if path == "/settings":
+            return self._post_settings(body)
+        if path == "/enable":
+            return self._post_enable(body)
+        return None
 
     def _post_enable(self, body):
         if not ENABLE_OUTPUT:
-            self._json(403, {"ok": False, "error": "enable 出力は無効 (FOCTIVE_WEB_GUI_ENABLE=0)"})
-            return
+            return 403, {"ok": False, "error": "enable 出力は無効 (FOCTIVE_WEB_GUI_ENABLE=0)"}
         try:
             ENABLE_Q.put_nowait(bool(body.get("on")))
         except queue.Full:
-            self._json(503, {"ok": False, "error": "queue full"})
-            return
-        self._json(200, {"ok": True})
+            return 503, {"ok": False, "error": "queue full"}
+        return {"ok": True}
 
     def _post_cmd(self, body):
         if not CONTROL_ENABLED:
-            self._json(403, {"ok": False, "error": "操作は無効 (FOCTIVE_WEB_GUI_CONTROL=0)"})
-            return
+            return 403, {"ok": False, "error": "操作は無効 (FOCTIVE_WEB_GUI_CONTROL=0)"}
         try:
             axis = parse_axis(body, allow_all=True)
             rec, desc = build_ref(body.get("type"), body.get("params", {}))
         except (ValueError, TypeError) as e:
-            self._json(400, {"ok": False, "error": str(e)})
-            return
+            return 400, {"ok": False, "error": str(e)}
         try:
             CMD_Q.put_nowait((axis, rec, desc))
         except queue.Full:
-            self._json(503, {"ok": False, "error": "queue full"})
-            return
-        self._json(200, {"ok": True, "queued": desc})
+            return 503, {"ok": False, "error": "queue full"}
+        return {"ok": True, "queued": desc}
 
     def _post_settings(self, body):
         try:
@@ -372,63 +311,15 @@ class Handler(BaseHTTPRequestHandler):
                 extra = {"channel": channel, "num_samples": num, "amp": value}
             job = SettingsJob(op, axis, index, value, extra)
         except (ValueError, TypeError) as e:
-            self._json(400, {"ok": False, "error": str(e)})
-            return
+            return 400, {"ok": False, "error": str(e)}
         try:
             SET_Q.put_nowait(job)
         except queue.Full:
-            self._json(503, {"ok": False, "error": "設定キューが満杯"})
-            return
+            return 503, {"ok": False, "error": "設定キューが満杯"}
         # node 側が deadline で必ず finish するが、node 停止時に備えて上限を置く
         if not job.done.wait(job.timeout + 5.0):
-            self._json(504, {"ok": False, "error": "node 無応答"})
-            return
-        self._json(200, job.result)
-
-    def _serve_static(self, directory, fname, ctype):
-        try:
-            with open(os.path.join(directory, fname), "rb") as f:
-                body = f.read()
-        except OSError:
-            self.send_error(500, f"{fname} not found")
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _serve_stream(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
-        q = BROADCAST.subscribe()
-        try:
-            while True:
-                payload = q.get()
-                self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        finally:
-            BROADCAST.unsubscribe(q)
-
-    def _json(self, code, obj):
-        body = json.dumps(obj).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-def serve_http():
-    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    httpd.daemon_threads = True
-    print(f"[foctive_web_gui] http://0.0.0.0:{PORT}/")
-    httpd.serve_forever()
+            return 504, {"ok": False, "error": "node 無応答"}
+        return job.result
 
 
 # ---- node メインスレッド ------------------------------------------------------
@@ -678,7 +569,7 @@ class GuiNode:
 
 
 def main():
-    threading.Thread(target=serve_http, daemon=True).start()
+    serve(Handler, PORT, "foctive_web_gui")
     GuiNode().run()
 
 

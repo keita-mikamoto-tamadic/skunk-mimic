@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstring>
 #include <memory>
+#include <optional>
 
 // dora ノード用 Arrow データ送受信ヘルパー関数群
 //
@@ -175,6 +176,21 @@ std::vector<T> ReceiveStructArray(const std::shared_ptr<arrow::UInt8Array>& arr,
     if (static_cast<size_t>(arr->length()) >= expected) {
         std::memcpy(result.data(), arr->raw_values(), expected);
     }
+    return result;
+}
+
+// UInt8Array から構造体配列を受信 (サイズ厳密一致)。一致しなければ nullopt。
+// ReceiveStructArray は長さが足りないとゼロ埋めの配列を返す (= 位置 0・fault 0 の
+// 実測や motor_state OFF の指令に見える) ので、安全に関わる入力ではこちらを使い、
+// 合わないメッセージは捨てる。軸数の違う config を読んだノード同士の誤配線も検出できる。
+template<typename T>
+std::optional<std::vector<T>> ReceiveStructArrayExact(
+    const std::shared_ptr<arrow::UInt8Array>& arr, size_t count)
+{
+    const size_t expected = count * sizeof(T);
+    if (static_cast<size_t>(arr->length()) != expected) return std::nullopt;
+    std::vector<T> result(count);
+    std::memcpy(result.data(), arr->raw_values(), expected);
     return result;
 }
 

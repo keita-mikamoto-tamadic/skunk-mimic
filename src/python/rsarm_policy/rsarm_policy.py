@@ -1,7 +1,8 @@
 """rsarm_policy — 学習した押し方策を RSARM で実行する (dora ノード)。
 
     DCM / isaac_sim ──motor_status──▶ 本ノード ──policy_command──▶ rsarm_controller
-    rsarm_controller ──tcp_state / motor_commands──▶ 本ノード
+    rsarm_controller ──tcp_state──▶ 本ノード
+    robot_control_manager ──motor_commands──▶ 本ノード (モータへ出ている関節指令角。観測の一部)
     realsense_box / isaac_sim ──box_pose──▶ 本ノード
     realsense_camera ──image──▶ 本ノード (画像で学習した方策のとき、箱の位置の代わりに使う)
     本ノード ⇄ lerobot_ws/policy_server.py (ソケット。LeRobot は別の Python 環境なので方策はそちらで動く)
@@ -27,6 +28,7 @@ lerobot_ws で `uv run policy_server.py outputs/<名前>` を起動しておく�
 環境変数:
   RSARM_POLICY_SERVER       方策サーバー HOST[:PORT] (既定 127.0.0.1:8797)
   RSARM_POLICY_PORT         操作ページのポート (既定 8798)
+  FOCTIVE_ROBOT_GUI_PORT    ページの緊急サーボ OFF (Esc / ボタン) の送り先 = foctive_robot_gui のポート (既定 8790)
   RSARM_POLICY_EXECUTE      計画を作り直す間隔 [ステップ] (既定 0 = 方策の n_action_steps。il_play.py の --execute)
   RSARM_POLICY_Z            送る TCP ゴールの z [m] (既定 -0.265 = デモの作業高さ = rsarm_controller の RSARM_Z_MIN)
   RSARM_POLICY_BOX_TIMEOUT  箱を見失ったまま動き続けてよい時間 [s] (既定 2.0。デモでは最長 1.1 s)
@@ -40,7 +42,6 @@ import sys
 import threading
 import time
 from collections import deque
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +56,7 @@ from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, 
 from lib.command_data_format import TcpCommand, pack_tcp_command  # 自動生成
 from lib.image_msg import decode_image
 from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
+from lib.webgui import GuiHandler, serve
 
 data = il_push.module("data")      # 観測の並び・FK (デモの変換と同じもの)
 remote = il_push.module("remote")  # 方策サーバーとの通信形式
@@ -62,43 +64,28 @@ remote = il_push.module("remote")  # 方策サーバーとの通信形式
 STALE = 0.3          # [s] tcp_state / motor_status がこれだけ途絶えたら止まる
 EXTRA_STEPS = 6      # 作り直しの間隔に加えて貰っておくステップ数 (推論の遅れ 120 ms ぶんまで持つ)
 
-PAGE = """<!doctype html><meta charset="utf-8"><title>rsarm_policy</title>
-<style>body{font-family:sans-serif;margin:2em}button{font-size:1.5em;padding:.4em 1.2em;margin-right:.5em}
-#s{margin-top:1em;font-size:1.1em;white-space:pre-line}</style>
-<h2>rsarm_policy</h2>
-<button onclick="fetch('/start',{method:'POST'})">開始</button>
-<button onclick="fetch('/stop',{method:'POST'})">停止</button>
-<div id="s"></div>
-<script>
-setInterval(async()=>{try{const s=await(await fetch('/state')).json();
-document.getElementById('s').textContent=s.phase+'\\n'+s.message+'\\n'+s.detail}catch(e){}},200);
-</script>
-"""
-
 state_lock = threading.Lock()
 pending: list[str] = []       # ページのボタン → dora スレッドで処理
 state_json = b"{}"
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
+class Handler(GuiHandler):
+    page = str(Path(__file__).parent / "rsarm_policy.html")
+    # 緊急サーボ OFF を出すのは foctive_robot_gui だけ。ページの停止ボタンはそこへ頼む
+    page_vars = {"ROBOT_GUI_PORT": os.environ.get("FOCTIVE_ROBOT_GUI_PORT", "8790")}
 
-    def do_GET(self):
-        body, ctype = ((state_json, "application/json") if self.path == "/state"
-                       else (PAGE.encode(), "text/html"))
-        self.send_response(200)
-        self.send_header("Content-Type", f"{ctype}; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+    def get(self, path):
+        if path == "/state":
+            self.send_bytes(200, "application/json", state_json)   # dora スレッドが作った JSON
+            return True
+        return None
 
-    def do_POST(self):
-        if self.path in ("/start", "/stop"):
-            with state_lock:
-                pending.append(self.path)
-        self.send_response(204)
-        self.end_headers()
+    def post(self, path, body):
+        if path not in ("/start", "/stop"):
+            return None
+        with state_lock:
+            pending.append(path)
+        return {"ok": True}
 
 
 class PolicyClient:
@@ -194,9 +181,7 @@ def main():
     box_timeout = float(os.environ.get("RSARM_POLICY_BOX_TIMEOUT", "2.0"))
     client = PolicyClient(os.environ.get("RSARM_POLICY_SERVER", "127.0.0.1:8797"))
 
-    port = int(os.environ.get("RSARM_POLICY_PORT", "8798"))
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = serve(Handler, int(os.environ.get("RSARM_POLICY_PORT", "8798")), "rsarm_policy")
     node = Node("rsarm_policy")
     print(f"[rsarm_policy] 操作ページ: http://localhost:{port}/ (方策サーバー {client.address})")
 

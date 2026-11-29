@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rsarm policy</title>
+<!--
+  方策 (rsarm_policy) の開始・停止ページ。rsarm_policy.py (同一オリジン) に POST /start, /stop を送り、
+  GET /state (5Hz ポーリング) の状態を出す。
+  緊急停止 (全軸サーボ OFF) は状態機械の操作パネル (foctive_robot_gui、別ポート) へ頼む。
+  「方策を停止」は方策の指令を止めるだけで、サーボは切らない。
+-->
+<link rel="stylesheet" href="/_gui/gui.css">
+<style>
+  /* 共通デザイン (/_gui/gui.css = src/python/lib/webgui/static/) に無い、このページ固有の指定だけ */
+  :root { --page-width: 560px; }
+  .cmds { grid-template-columns: 1fr 1fr; }
+  #detail { white-space: pre-line; }
+</style>
+</head>
+<body>
+<h1>rsarm policy</h1>
+
+<button class="estop" id="estop">■ 全軸サーボOFF (緊急 / Esc)</button>
+
+<div class="cmds">
+  <button class="cmd" id="start">方策を開始</button>
+  <button class="cmd" id="stop">方策を停止</button>
+</div>
+
+<div class="bar">
+  <span class="pill" id="phase">--</span>
+  <span id="message"></span>
+</div>
+<p class="note" id="detail"></p>
+
+<script src="/_gui/gui.js"></script>
+<script>
+"use strict";
+const $ = gui.$;
+
+// 緊急停止 (ボタン / Esc): 停止を出すのは foctive_robot_gui だけなので、そこへ頼む
+gui.estop($("estop"), gui.estopOn("__ROBOT_GUI_PORT__"), { esc: true });
+
+$("start").onclick = () => gui.post("/start").catch(() => {});
+$("stop").onclick = () => gui.post("/stop").catch(() => {});
+
+const PHASE_CLASS = { "実行中": "ok", "接続中": "warn" };   // 停止中は中立
+gui.poll("/state", 200, s => {
+  $("phase").textContent = s.phase || "--";
+  $("phase").className = "pill " + (PHASE_CLASS[s.phase] || "");
+  $("message").textContent = s.message || "";
+  $("detail").textContent = s.detail || "";
+}, () => {
+  $("phase").textContent = "接続なし";
+  $("phase").className = "pill err";
+});
+</script>
+</body>
+</html>

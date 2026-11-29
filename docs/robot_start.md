@@ -103,8 +103,11 @@ ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
    angle_pid が車輪速度を制御し始める — 転倒に備えること)
 5. **STOP** で現在位置保持に戻る / **サーボOFF** は常時有効 (緊急停止)
 
-状態表示は RCM の state_status 由来。fault・トルクリミット 100 tick 連続・
-motor_status 途絶で自動的に OFF へ落ちることがある。
+状態表示は RCM の state_status 由来。fault で自動的に OFF へ落ちる
+(`watchdog` 入力を配線した dataflow では motor_status 途絶でも落ちる。dataflow_mimic.yaml は配線していない)。
+トルクリミット 100 tick 連続では OFF へは落ちない: STOP / READY 中はその軸だけサーボ OFF、
+RUN 中は止まらない (run_command が指令を上書きする)。どちらも RCM の rcm_status の trip_mask に記録が残る。
+停止理由やコマンドを受理しなかった理由も rcm_status で見られる (`dora topic echo`)。
 
 ## 4. 終了
 

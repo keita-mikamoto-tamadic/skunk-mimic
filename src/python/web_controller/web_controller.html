@@ -12,37 +12,19 @@
   指令マッピングは foctive_web_gui と一致 (impedance/cascade 対応)。
   ★ 実モータが動きます。SERVO OFF を常に手元に。自動送信はしません(明示 Send のみ)。
 -->
+<link rel="stylesheet" href="/_gui/gui.css">
 <style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; margin: 1.4rem; background:#0f1115; color:#e6e6e6; max-width:760px; }
-  h1 { font-size: 1.05rem; margin:0 0 .8rem; }
-  .off { width:100%; padding:1rem; font-size:1.2rem; font-weight:700; color:#fff;
-         background:#a11; border:1px solid #d33; border-radius:8px; cursor:pointer; margin-bottom:1rem; }
-  .off:active { background:#c22; }
-  fieldset { border:1px solid #2a2f3a; border-radius:8px; margin:0 0 .9rem; padding:.7rem .9rem 1rem; }
-  legend { color:#bcd; font-weight:600; padding:0 .4rem; }
-  .note { color:#c93; font-size:.78rem; margin:.2rem 0 .6rem; }
-  .row { display:flex; gap:.6rem; align-items:flex-end; flex-wrap:wrap; }
-  label { font-size:.82rem; color:#9aa; display:inline-flex; flex-direction:column; gap:.15rem; }
-  input { width:5.6rem; background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
-          border-radius:5px; padding:.35rem .5rem; font-variant-numeric:tabular-nums; }
-  button.send { background:#1d4a36; color:#9f9; border:1px solid #2c6; border-radius:6px;
-                padding:.4rem .9rem; cursor:pointer; font-size:.9rem; }
-  button.send:active { background:#2c6; color:#022; }
-  .bar { display:flex; gap:.7rem; align-items:center; margin-top:.4rem; font-size:.85rem; }
-  #status { padding:.22rem .55rem; border-radius:5px; background:#222732; }
-  #status.ok { background:#1d4a36; color:#9f9; } #status.err { background:#4a1d1d; color:#f99; }
-  #last { color:#7cc4ff; font-variant-numeric:tabular-nums; }
-  .axisbar { display:flex; gap:.6rem; align-items:center; margin-bottom:.9rem; }
-  .axisbar label { flex-direction:row; align-items:center; gap:.4rem; font-size:.9rem; }
-  select { background:#1b1e26; color:#e6e6e6; border:1px solid #2a2f3a;
-           border-radius:5px; padding:.35rem .5rem; font-size:.95rem; }
+  /* 共通デザイン (/_gui/gui.css = src/python/lib/webgui/static/) に無い、このページ固有の指定だけ */
+  :root { --page-width: 760px; }
+  .axisbar { display: flex; gap: .6rem; align-items: center; margin-bottom: .9rem; }
+  .axisbar label { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; color: var(--muted); }
+  #last { color: var(--accent); font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
 <h1 id="title">web controller</h1>
 
-<button class="off" id="off">■ SERVO OFF (全軸)</button>
+<button class="estop" id="off">■ SERVO OFF (全軸)</button>
 
 <div class="axisbar">
   <label>対象軸
@@ -52,7 +34,7 @@
 
 <fieldset id="zero" style="display:none">
   <legend>基準姿勢セット (SET_POSITION / エンコーダ位置リセット)</legend>
-  <p class="note" style="display:block">★ 先に対象軸をストッパーに押し当てること。
+  <p class="note warn" style="display:block">★ 先に対象軸をストッパーに押し当てること。
     その姿勢のエンコーダ読みを config のストッパー角 (reset_at が指す mech_lim_max / mech_lim_min) にセットする
     (ゼロにはならない。モータは無通電のまま)。対象軸 OFF → 300ms 後に SET_POSITION を送る。</p>
   <div class="row">
@@ -70,7 +52,7 @@
   </div>
 </fieldset>
 
-<p class="note">↓ 以下の閉ループ制御は事前に電気角キャリブが必要 (FOCTIVE は foctive_web_gui のパラメータタブで)</p>
+<p class="note warn">↓ 以下の閉ループ制御は事前に電気角キャリブが必要 (FOCTIVE は foctive_web_gui のパラメータタブで)</p>
 
 <fieldset data-type="c">
   <legend>電流制御 (CURRENT)</legend>
@@ -134,25 +116,26 @@
 </fieldset>
 
 <div class="bar">
-  <span id="status">ready</span>
+  <span id="status" class="pill">ready</span>
   <span>last sent: <span id="last">(none)</span></span>
 </div>
 
+<script src="/_gui/gui.js"></script>
 <script>
 "use strict";
-const $ = id => document.getElementById(id);
-function setStatus(s, cls){ const e = $("status"); e.textContent = s; e.className = cls || ""; }
+const $ = gui.$;
+function setStatus(s, cls){ const e = $("status"); e.textContent = s; e.className = "pill " + (cls || ""); }
 
+// 指令を送る。受け付けられなかった理由は状態欄に出す。失敗したら例外を投げ直す (緊急停止が拾う)
 async function send(type, params, axis){
   try {
-    const r = await fetch("/cmd", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type, params, axis }),
-    });
-    const j = await r.json();
-    if (j.ok) { setStatus("sent", "ok"); $("last").textContent = j.queued; }
-    else      { setStatus("error: " + (j.error || r.status), "err"); }
-  } catch (e) { setStatus("network error", "err"); }
+    const j = await gui.post("/cmd", { type, params, axis });
+    setStatus("sent", "ok");
+    $("last").textContent = j.queued;
+  } catch (e) {
+    setStatus("error: " + e.message, "err");
+    throw e;
+  }
 }
 
 // 選択中の軸 (int) or "all"
@@ -167,7 +150,7 @@ const FOCTIVE_ONLY = ["v", "c", "pd", "cpos", "cvel"];
 // 軸リストを /config から取得してセレクタを構築 (単軸なら選択の余地なし)
 (async () => {
   try {
-    const j = await (await fetch("/config")).json();
+    const j = await gui.get("/config");
     $("title").textContent = `web controller — ${j.robot_name}`;
     const sel = $("axis");
     j.axes.forEach((name, i) => {
@@ -192,8 +175,8 @@ const FOCTIVE_ONLY = ["v", "c", "pd", "cpos", "cvel"];
   } catch (e) { setStatus("config load error", "err"); }
 })();
 
-// 大きい OFF ボタンは常に全軸 OFF (緊急用)
-$("off").onclick = () => send("off", {}, "all");
+// 大きい OFF ボタンは常に全軸 OFF (緊急用)。届かなかったらボタン自体で知らせる
+gui.estop($("off"), () => send("off", {}, "all"));
 
 // ゼロ点: robot_control_manager の INIT_POSITION_RESET 相当。
 // 「OFF 時のみ」の前提を守るため、対象軸を OFF してから SET_POSITION を送る
@@ -202,9 +185,11 @@ $("zero-btn").onclick = async () => {
   const axis = selectedAxis();
   const label = axis === "all" ? "全軸" : `軸 ${axis}`;
   if (!confirm(`${label} をストッパーに押し当てていますか？\n現在姿勢のエンコーダ読みをストッパー角 (mech_lim_max / mech_lim_min) にセットします。`)) return;
-  await send("off", {}, axis);
-  await new Promise(r => setTimeout(r, 300));
-  await send("reset", {}, axis);
+  try {
+    await send("off", {}, axis);
+    await new Promise(r => setTimeout(r, 300));
+    await send("reset", {}, axis);
+  } catch (e) { /* 理由は send が状態欄に出している */ }
 };
 
 // 各 fieldset[data-type] の Send: 中の input[data-p] を params dict に集めて送る
@@ -215,7 +200,7 @@ document.querySelectorAll("fieldset[data-type] button.send").forEach(btn => {
     fs.querySelectorAll("input[data-p]").forEach(inp => {
       params[inp.dataset.p] = parseFloat(inp.value) || 0;
     });
-    send(fs.dataset.type, params, selectedAxis());
+    send(fs.dataset.type, params, selectedAxis()).catch(() => {});   // 理由は状態欄に出ている
   };
 });
 </script>

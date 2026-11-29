@@ -7,6 +7,8 @@
   ],
   "axis_count": 4,
   "interpolation_time": 3.0,
+  "rcm_motor_state": "PURE_IMPEDANCE",
+  "run_command_timeout": 0.1,
   "grav_scale": 0.8,
   "model_urdf": "robot_file/rsarm_v0/rsarm.urdf",
   "realsense": {

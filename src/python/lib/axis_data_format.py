@@ -30,6 +30,30 @@ def pack_axis_act(rec):
 def unpack_axis_act(buf, offset=0):
     return AxisAct(*struct.unpack_from(AXIS_ACT_FMT, buf, offset))
 
+AXIS_FEEDFORWARD_FMT = "<d"
+AXIS_FEEDFORWARD_SIZE = struct.calcsize(AXIS_FEEDFORWARD_FMT)  # 8
+AXIS_FEEDFORWARD_FIELDS = ['torque']
+AxisFeedforward = namedtuple("AxisFeedforward", AXIS_FEEDFORWARD_FIELDS)
+AxisFeedforward.__new__.__defaults__ = (0,)
+
+def pack_axis_feedforward(rec):
+    return struct.pack(AXIS_FEEDFORWARD_FMT, *rec)
+
+def unpack_axis_feedforward(buf, offset=0):
+    return AxisFeedforward(*struct.unpack_from(AXIS_FEEDFORWARD_FMT, buf, offset))
+
+AXIS_GAIN_FMT = "<dd"
+AXIS_GAIN_SIZE = struct.calcsize(AXIS_GAIN_FMT)  # 16
+AXIS_GAIN_FIELDS = ['kp_scale', 'kd_scale']
+AxisGain = namedtuple("AxisGain", AXIS_GAIN_FIELDS)
+AxisGain.__new__.__defaults__ = (0, 0,)
+
+def pack_axis_gain(rec):
+    return struct.pack(AXIS_GAIN_FMT, *rec)
+
+def unpack_axis_gain(buf, offset=0):
+    return AxisGain(*struct.unpack_from(AXIS_GAIN_FMT, buf, offset))
+
 SETTINGS_REQUEST_FMT = "<BBB1xI"
 SETTINGS_REQUEST_SIZE = struct.calcsize(SETTINGS_REQUEST_FMT)  # 8
 SETTINGS_REQUEST_FIELDS = ['device_id', 'cmd', 'param_index', 'value']

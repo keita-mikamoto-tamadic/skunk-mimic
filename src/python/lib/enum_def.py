@@ -6,7 +6,7 @@ web_controller) には手書きの重複定義が残っている — 新規コ�
 import する。
 """
 
-from enum import IntEnum
+from enum import IntEnum, IntFlag
 
 
 class MotorState(IntEnum):
@@ -34,10 +34,38 @@ class State(IntEnum):
 
 
 class StateCommand(IntEnum):
-    """state_command の 1 byte (enum_def.hpp:32-39)。"""
+    """state_command の 1 byte (enum_def.hpp の StateCommand)。"""
     STOP = 0
     RUN = 1
     SERVO_OFF = 2
     SERVO_ON = 3
     INIT_POSITION_RESET = 4
     READY = 5
+
+
+class RcmReject(IntEnum):
+    """RcmStatus.reject: RCM が state_command を受理しなかった理由 (enum_def.hpp の RcmReject)。"""
+    NONE = 0
+    WRONG_STATE = 1      # 今の状態では受け付けないコマンド
+    READY_NOT_DONE = 2   # RUN: READY の初期姿勢移動が終わっていない
+    NO_MOTOR_STATUS = 3  # SERVO_ON / READY: 保持位置にする motor_status がまだ無い (rcm_motor_state 指定時)
+    FAULT_ACTIVE = 4     # SERVO_ON: フォルト中の軸がある (rcm_motor_state 指定時)
+
+
+class RcmCause(IntEnum):
+    """RcmStatus.cause: RCM が自分で状態を変えた理由 (enum_def.hpp の RcmCause)。"""
+    NONE = 0
+    FAULT = 1                  # 軸のフォルト → OFF
+    MOTOR_STATUS_TIMEOUT = 2   # watchdog: motor_status が途絶えた → OFF
+    RUN_COMMAND_TIMEOUT = 3    # RUN でパススルー中に run_command が途絶えた → STOP
+
+
+class RcmFlag(IntFlag):
+    """RcmStatus.flags のビット (enum_def.hpp の rcm_flag)。"""
+    # RUN で run_command をパススルー中。RUN なのに 0 = まだ届いておらず READY 最終姿勢を保持
+    PASS_THROUGH = 1 << 0
+    # 以下は robot_config に rcm_motor_state があるときだけ立つ
+    FF_FRESH = 1 << 1              # ff_torque が届いている (0 = 未受信か途絶)
+    RUN_COMMAND_REJECTED = 1 << 2  # 直近に届いた run_command を通さなかった
+    HOLD_PENDING = 1 << 3          # SERVO_ON 受理後、保持位置にする motor_status を待っている
+    GAIN_COMMAND_REJECTED = 1 << 4  # 直近に届いた gain_command を受け付けなかった

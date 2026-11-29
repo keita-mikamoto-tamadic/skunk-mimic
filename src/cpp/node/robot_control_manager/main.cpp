@@ -1,12 +1,16 @@
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <ctime>
+#include <exception>
 #include <iostream>
+#include <string>
 #include <vector>
 #include <cstdlib>
 #include "dora-node-api.h"
 #include "robot_control_manager.hpp"
 #include "../../lib/robot_config.hpp"
-#include "../../lib/moteus_fault.hpp"
+#include "../../lib/fault_evaluator.hpp"
 #include "../../lib/dora_helpers.hpp"
 
 // RCM は RT 化しない (試して戻した): proc は安定するが wait (motor_status の
@@ -21,8 +25,11 @@ constexpr const char* kInputStateCommand  = "state_command";
 constexpr const char* kInputWatchdog      = "watchdog";
 constexpr const char* kInputMotorStatus   = "motor_status";
 constexpr const char* kInputRunCommand    = "run_command";
+constexpr const char* kInputFfTorque      = "ff_torque";    // AxisFeedforward[] (rcm_motor_state 指定時)
+constexpr const char* kInputGainCommand   = "gain_command"; // AxisGain[] (RCM が作る指令のゲインを変える)
 constexpr const char* kOutputMotorCommands  = "motor_commands";
 constexpr const char* kOutputStateStatus    = "state_status";
+constexpr const char* kOutputRcmStatus      = "rcm_status";   // RcmStatus (state_status の詳細版)
 
 
 static const char* StateName(State s) {
@@ -46,9 +53,55 @@ int main() {
               << config.axis_count << " axes)" << std::endl;
 
     RobotControlManager sm;
-    sm.Configure(config, makeMoteusFaultEvaluator(State::OFF));
+    try {
+        sm.Configure(config, MakeFaultEvaluator(config.protocol));
+    } catch (const std::exception& e) {
+        // config が RCM の前提を満たさない (例: 車輪に ready_hold が無い)。動かさずに終わる
+        std::cerr << "config rejected: " << e.what() << std::endl;
+        return 1;
+    }
 
-    bool motor_status_received = false;
+    // Step() に渡す dt = 前の motor_status からの実経過時間。DCM の tick (mimic 3 ms /
+    // rsarm 2 ms) を仮定しないので、READY の所要時間は tick によらず interpolation_time になる。
+    // 配送が詰まって間が空いても一度に進む量は kDtMax まで (指令の飛び防止)。
+    constexpr double kDtMax = 0.02;
+    bool have_step_time = false;
+    auto last_step_time = std::chrono::steady_clock::now();
+
+    // state_status の送信間引き (変化時 + キープアライブ)
+    State last_sent_state = State::OFF;
+    int status_decim = 0;
+
+    // rcm_status: 中身が変わったとき + 50 ms ごと (READY の進捗表示用)。
+    // 進捗は毎 tick 変わるので変化判定からは外す (毎 tick 送ると state_status と同じく
+    // WiFi 越しの購読者への転送で daemon が詰まる)。
+    RcmStatus last_rcm_status{};
+    bool rcm_status_sent = false;
+    auto last_rcm_status_time = std::chrono::steady_clock::now();
+    auto publish_rcm_status = [&]() {
+        const RcmStatus status = sm.GetStatus();
+        RcmStatus now_key = status, last_key = last_rcm_status;
+        now_key.progress = 0.0;
+        last_key.progress = 0.0;
+        const bool changed = !rcm_status_sent ||
+            std::memcmp(&now_key, &last_key, sizeof(RcmStatus)) != 0;
+        const auto now = std::chrono::steady_clock::now();
+        if (!changed && now - last_rcm_status_time < std::chrono::milliseconds(50)) return;
+        last_rcm_status = status;
+        rcm_status_sent = true;
+        last_rcm_status_time = now;
+        ZeroCopySendStruct(node, kOutputRcmStatus, status);
+    };
+
+    // サイズの合わない入力は捨てる (ゼロ埋めで受けない)。ログは初回と 1000 件ごと
+    long size_mismatch_count = 0;
+    auto warn_size_mismatch = [&](const std::string& id, long got, size_t expected) {
+        if (size_mismatch_count++ % 1000 == 0) {
+            std::cerr << "dropped " << id << ": size " << got << " B, expected "
+                      << expected << " B (" << sm.GetAxisCount()
+                      << " axes) — ROBOT_CONFIG が送信側と違う?" << std::endl;
+        }
+    };
 
     // 受信レート計測 (診断用): motor_status を実際に何件/秒受け取れているかを
     // 1 秒ごとにログ出力する。DCM は 333Hz で送っているので、それを大きく
@@ -109,14 +162,18 @@ int main() {
                 import_result.ValueOrDie());
 
             if (id == kInputStateCommand) {
+                if (arr->length() < 1) {
+                    warn_size_mismatch(id, arr->length(), 1);
+                    continue;
+                }
                 auto cmd = ReceiveValue<StateCommand>(arr);
 
-                if (cmd == StateCommand::RUN && !sm.IsReadyComplete()) {
+                const State old_state = sm.GetState();
+                const RcmReject reject = sm.HandleStateCommand(cmd);
+                if (reject == RcmReject::READY_NOT_DONE) {
                     std::cout << "RUN rejected: READY not complete"
                               << std::endl;
                 } else {
-                    State old_state = sm.GetState();
-                    sm.HandleStateCommand(cmd);
                     std::cout << "cmd=" << (int)arr->Value(0)
                               << ": " << StateName(old_state)
                               << " -> " << StateName(sm.GetState()) << std::endl;
@@ -125,12 +182,18 @@ int main() {
                 // 起動シーケンス: SERVO_ON 直後に初回 motor_commands を出力
                 // （DCM が motor_status を返す → 以降 motor_status 駆動ループ）
                 if (sm.GetState() == State::STOP) {
-                    sm.RobotController();
+                    sm.Step(0.0);
                     ZeroCopySendStructArray(node, kOutputMotorCommands, sm.GetCommands());
                     ZeroCopySendStruct(node, kOutputStateStatus, sm.GetState());
                 }
+                publish_rcm_status();   // 受理・拒否の結果をすぐ返す
             }
             else if (id == kInputMotorStatus) {
+                const auto acts = ReceiveStructArrayExact<AxisAct>(arr, sm.GetAxisCount());
+                if (!acts) {
+                    warn_size_mismatch(id, arr->length(), sm.GetAxisCount() * sizeof(AxisAct));
+                    continue;
+                }
                 // 受信レート計測 (gap / wait / transit)
                 {
                     long gap = std::chrono::duration_cast<std::chrono::microseconds>(t_recv - rx_last).count();
@@ -147,9 +210,14 @@ int main() {
                     ++rx_count;
                 }
                 // motor_status 駆動: ステータス更新 → 制御計算 → コマンド出力
-                auto acts = ReceiveStructArray<AxisAct>(arr, sm.GetAxisCount());
-                sm.UpdateMotorStatus(acts);
-                sm.RobotController();
+                const double dt = have_step_time
+                    ? std::clamp(std::chrono::duration<double>(t_recv - last_step_time).count(),
+                                 0.0, kDtMax)
+                    : 0.0;
+                last_step_time = t_recv;
+                have_step_time = true;
+                sm.UpdateMotorStatus(*acts);
+                sm.Step(dt);
                 ZeroCopySendStructArray(node, kOutputMotorCommands, sm.GetCommands());
                 // 処理時間 (取り出し → motor_commands 送信完了)
                 {
@@ -175,29 +243,48 @@ int main() {
                 // 毎イベント (333Hz) 送ると、WiFi 越しの購読者 (robot_web_gui)
                 // への転送が daemon を詰まらせ motor_status に 30ms 超の穴が開き、
                 // 下の watchdog が誤発動する (実測 max 48ms)。
-                static State last_sent_state = State::OFF;
-                static int status_decim = 0;
                 if (sm.GetState() != last_sent_state || ++status_decim >= 33) {
                     last_sent_state = sm.GetState();
                     status_decim = 0;
                     ZeroCopySendStruct(node, kOutputStateStatus, sm.GetState());
                 }
-                motor_status_received = true;
+                publish_rcm_status();
             }
             else if (id == kInputWatchdog) {
-                // ウォッチドッグ: motor_status 途絶検出
-                if (!motor_status_received && sm.GetState() != State::OFF) {
+                // ウォッチドッグ: 前回の watchdog 以降 motor_status が途絶えていたら OFF
+                if (sm.OnWatchdog()) {
                     std::cerr << "watchdog: motor_status timeout -> OFF"
                               << std::endl;
-                    sm.HandleStateCommand(StateCommand::SERVO_OFF);
                     ZeroCopySendStructArray(node, kOutputMotorCommands, sm.GetCommands());
                     ZeroCopySendStruct(node, kOutputStateStatus, sm.GetState());
+                    publish_rcm_status();
                 }
-                motor_status_received = false;
             }
             else if (id == kInputRunCommand) {
-                auto refs = ReceiveStructArray<AxisRef>(arr, sm.GetAxisCount());
-                sm.UpdateRunCommand(refs);
+                const auto refs = ReceiveStructArrayExact<AxisRef>(arr, sm.GetAxisCount());
+                if (!refs) {
+                    warn_size_mismatch(id, arr->length(), sm.GetAxisCount() * sizeof(AxisRef));
+                    continue;
+                }
+                sm.UpdateRunCommand(*refs);
+            }
+            else if (id == kInputFfTorque) {
+                const auto ff = ReceiveStructArrayExact<AxisFeedforward>(arr, sm.GetAxisCount());
+                if (!ff) {
+                    warn_size_mismatch(id, arr->length(),
+                                       sm.GetAxisCount() * sizeof(AxisFeedforward));
+                    continue;
+                }
+                sm.UpdateFfTorque(*ff);
+            }
+            else if (id == kInputGainCommand) {
+                const auto gains = ReceiveStructArrayExact<AxisGain>(arr, sm.GetAxisCount());
+                if (!gains) {
+                    warn_size_mismatch(id, arr->length(), sm.GetAxisCount() * sizeof(AxisGain));
+                    continue;
+                }
+                sm.UpdateGainCommand(*gains);  // 次の motor_status の指令から反映
+                publish_rcm_status();          // 受け付けなかった場合をすぐ返す
             }
         }
     }

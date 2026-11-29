@@ -1,12 +1,12 @@
 # RSARM 実機 × XR (Quest クラッチテレオペ、FOCTIVE/can0)
 #
-#   xr_input ──tcp_command──▶ rsarm_controller ──motor_commands──▶ device_control_manager ⇄ can0
-#   foctive_robot_gui ──arm_command──▶ rsarm_controller (状態機械 + 補間)
+#   xr_input ──tcp_command──▶ rsarm_controller ──run_command──▶ robot_control_manager ──motor_commands──▶ device_control_manager ⇄ can0
+#   foctive_robot_gui ──state_command──▶ robot_control_manager (状態・初期姿勢への移動)
 #
-# 操作は foctive_robot_gui (http://<host>:8790/) を run mode で: サーボON → READY STEP1 → READY STEP2 → RUN で XR が効く。
+# 操作は foctive_robot_gui (http://<host>:8790/) を run mode で: サーボON → READY → RUN で XR が効く。
 #
 # dataflow_rsarm_xr_isaac.yaml のデバイス側を本物の DCM にしたもの。制御側は同一バイナリで、
-# 初期姿勢遷移 (READY STEP1/STEP2) も rsarm_controller が行い、foctive_robot_gui の RUN (run mode) でテレオペ有効。
+# 初期姿勢への移動 (READY) は RCM が行い、foctive_robot_gui の RUN (run mode) でテレオペ有効。
 # 前提は dataflow_rsarm.yaml と同じ (キャリブ・imp ゲイン・CAN UP)。
 #
 # 起動: bash scripts/xr_up.bash real (dora + cloudxr + xr_input 一括)。終了は scripts/xr_down.bash。
@@ -15,18 +15,46 @@ _unstable_debug:
 
 nodes:
 
+  # 状態 (OFF / STOP / READY / RUN) と安全ゲート。モータへの指令 (motor_commands) を出すのはこのノードだけ。
+  # STOP の保持と READY の初期姿勢移動はここが作り (rsarm_v0.json の rcm_motor_state: PURE_IMPEDANCE)、
+  # RUN 中は rsarm_controller の run_command を通す (位置は機械リミットに収める)。
+  # watchdog 入力 (motor_status 途絶 → SERVO_OFF) は繋がない: 配送のゆらぎで誤って落ちるとアームが脱力する。
+  # CAN の途絶は DCM が fault 255 で知らせ、RCM が OFF に落とす
+  - id: robot_control_manager
+    path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
+    env:
+      ROBOT_CONFIG: robot_config/rsarm_v0.json
+    inputs:
+      state_command: foctive_robot_gui/state_command
+      motor_status: device_control_manager/motor_status
+      run_command: rsarm_controller/run_command
+      ff_torque: rsarm_controller/ff_torque          # 重力補償 (STOP / READY 中に足す)
+      gain_command: foctive_robot_gui/gain_command   # STOP / READY 中の kp/kd scale
+    outputs:
+      - motor_commands
+      - state_status
+      - rcm_status   # RcmStatus: READY 進捗・受理しなかった理由・停止理由
+
+  # RUN の中身 (run mode: テレオペ、debug mode: 軸ごとの目標) と重力補償。
+  # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
       motor_status: device_control_manager/motor_status
+      state_status: robot_control_manager/state_status
+      motor_commands:                 # RCM が出している指令 (RUN に入るときの位置・ゲイン、重力補償の基準)
+        source: robot_control_manager/motor_commands
+        queue_size: 1
+      gain_command: foctive_robot_gui/gain_command   # RUN 中の kp/kd scale (RCM と同じものを受ける)
+      arm_command: foctive_robot_gui/arm_command     # mode / debug 目標 / サイン波 / 重力補償の倍率
       drive_command: rsarm_web_input/drive_command
       home_command: rsarm_web_input/home_command
-      arm_command: foctive_robot_gui/arm_command
       tcp_command: xr_input/tcp_command
     outputs:
-      - motor_commands
+      - run_command
+      - ff_torque
       - tcp_state
       - arm_status
 
@@ -39,7 +67,7 @@ nodes:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
       tick: dora/timer/millis/2
-      motor_commands: rsarm_controller/motor_commands
+      motor_commands: robot_control_manager/motor_commands
     outputs:
       - motor_status
       - imu_data
@@ -47,19 +75,26 @@ nodes:
       - settings_result
       - param_dump
 
-  # 操作パネル (http://<host>:8790/)。状態機械と補間軌道は rsarm_controller が持ち、
-  # この GUI は arm_command を送って arm_status / motor_status を表示するだけ
+  # 操作パネル (http://<host>:8790/)。状態の操作は RCM へ、RUN の動き方は rsarm_controller へ送り、
+  # 状態を表示するだけ (指令値は作らない)。緊急サーボ OFF を出すのもこのノード
+  # (rsarm_web_input / rsarm_policy のページの停止ボタンと Esc は、このノードを呼ぶ)
   - id: foctive_robot_gui
     path: ../src/python/run_node.bash
     args: foctive_robot_gui/foctive_robot_gui.py
     env:
       ROBOT_CONFIG: robot_config/rsarm_v0.json
     inputs:
+      rcm_status: robot_control_manager/rcm_status
       arm_status: rsarm_controller/arm_status
       motor_status:
         source: device_control_manager/motor_status
         queue_size: 1
+      motor_commands:                 # 送信中の指令位置とゲインの表示用
+        source: robot_control_manager/motor_commands
+        queue_size: 1
     outputs:
+      - state_command
+      - gain_command
       - arm_command
 
   - id: xr_input
@@ -69,6 +104,7 @@ nodes:
     outputs:
       - tcp_command
 
+  # ブラウザ GUI (キー入力 → drive_command / TCP XY プロット)。http://<host>:8795/
   - id: rsarm_web_input
     path: ../src/python/run_node.bash
     args: rsarm_web_input/rsarm_web_input.py
@@ -77,7 +113,7 @@ nodes:
       tcp_state: rsarm_controller/tcp_state
       motor_status: device_control_manager/motor_status
       motor_commands:                 # 記録用の関節指令角 (最新の 1 個だけあればよい)
-        source: rsarm_controller/motor_commands
+        source: robot_control_manager/motor_commands
         queue_size: 1
       box_pose: realsense_box/box_pose
       image:                          # ページにカメラ画像を出し、記録中は demo_NNN_image.npz に保存する
