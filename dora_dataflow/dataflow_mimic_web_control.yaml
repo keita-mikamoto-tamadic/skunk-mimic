@@ -31,7 +31,7 @@ nodes:
   # 操作ノード ―― HTTP (0.0.0.0:8770) を PC のブラウザから開く。
   # ROBOT_CONFIG は軸名セレクタ / per-axis limits 注入用 (DCM と同じファイル)。
   - id: web_controller
-    path: src/python/run_node.bash
+    path: ../src/python/run_node.bash
     args: web_controller/web_controller.py
     env:
       ROBOT_CONFIG: robot_config/mimic_v2_5.json
@@ -46,7 +46,7 @@ nodes:
     env:
       ROBOT_CONFIG: robot_config/mimic_v2_5.json
     inputs:
-      tick: dora/timer/millis/3    # 実機 dataflow.yaml と同じ周期 (6軸 moteus)
+      tick: dora/timer/millis/3    # 実機 dataflow_mimic.yaml と同じ周期 (6軸 moteus)
       motor_commands: web_controller/motor_commands
     outputs:
       - motor_status
