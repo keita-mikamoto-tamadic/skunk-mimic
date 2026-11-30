@@ -1,7 +1,6 @@
 # mimic_v2_5 実機運転 (state machine 経由の通常運転フロー)。
 #
-# dataflow.yaml (v2 実機) の v2_5 版。dummy_input (端末) の代わりに
-# robot_web_gui (ブラウザ) で state 遷移をトリガする。
+# state 遷移は robot_web_gui (ブラウザ) か dualsense_input (パッド) でトリガする。
 #
 #   robot_web_gui ──state_command──▶ robot_control_manager ──motor_commands──▶ device_control_manager (can0+can1)
 #        ▲                              │  ▲                                     │
@@ -35,7 +34,7 @@ nodes:
     env:
       ROBOT_CONFIG: robot_config/mimic_v2_5.json
     inputs:
-      # 注: v2 の dataflow.yaml にある 30ms watchdog タイマーは繋がない。
+      # 注: watchdog 入力 (30ms タイマー。v2 時代の dataflow では繋いでいた) は繋がない。
       # motor_status 途絶時は moteus 自身の watchdog (100ms, kPositionTimeout)
       # がモータを止めるので RCM 側の検出は冗長で、配送ジッタでの誤発動
       # (勝手に SERVO_OFF) の実害の方が大きい。

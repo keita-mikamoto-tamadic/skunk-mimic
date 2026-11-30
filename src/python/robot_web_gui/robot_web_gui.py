@@ -1,6 +1,6 @@
 """robot 操作 GUI ノード (robot_web_gui)。
 
-dummy_input (端末) のブラウザ版。HTTP で受けた操作を state_command (1 byte)
+状態コマンドを送るブラウザ GUI。HTTP で受けた操作を state_command (1 byte)
 として robot_control_manager (RCM) に送り、state_status で現在状態を表示する。
 motor_commands を直接送る web_controller と違い、必ず RCM の状態機械を経由する。
 
@@ -14,7 +14,7 @@ RUN ゲート (READY 補間完了まで RUN 不可):
   RCM は補間進捗を publish しない (state_status は READY のまま) ので、
   STOP→READY 遷移を観測した時刻から interpolation_time (config) + マージンを
   経過測定する。RUN は受理されるまで毎 tick 再送 (RCM は未完了 RUN を
-  ログのみで黙って拒否するため。sysid_controller と同じリトライ方式)。
+  ログのみで黙って拒否するため)。
 
 環境変数:
   ROBOT_WEB_GUI_PORT   HTTP ポート (既定 8766。8765=web_monitor, 8770=web_controller)

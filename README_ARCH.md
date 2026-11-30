@@ -3,21 +3,20 @@
 ## Dataflow 構成
 
 本プロジェクトは [dora-rs](https://dora-rs.ai/) を使ったノードグラフ構成です。
-用途ごとに 4 つの dataflow を用意しています。
+ここでは mimic の 2 つの dataflow を例に説明します (dataflow の一覧は README.md と CLAUDE.md)。
 
 | dataflow | 用途 | 通信側 | 制御側 |
 |----------|------|--------|--------|
-| `dataflow.yaml` | 実機運用 | `device_control_manager` (C++) | `stabilizer` (C++) |
-| `dataflow_sim.yaml` | シミュレーション | `mujoco_backend` (Python) | `stabilizer` (C++) |
-| `dataflow_sysid.yaml` | 実機 SysID | `device_control_manager` (C++) | `sysid_controller` (Python) |
-| `dataflow_sim_sysid.yaml` | sim SysID | `mujoco_backend` (Python) | `sysid_controller` (Python) |
+| `dataflow_mimic.yaml` | 実機運用 | `device_control_manager` (C++) | `stabilizer` (C++) |
+| `dataflow_mimic_sim.yaml` | シミュレーション | `mujoco_backend` (Python) | `stabilizer` (C++) |
 
 ## ノード接続図（実機）
 
-**実機構成** (`dataflow.yaml`)
+**実機構成** (`dataflow_mimic.yaml`)
 ```mermaid
 graph LR
-    dummy_input -->|state_command| RCM[robot_control_manager]
+    dualsense_input -->|state_command| RCM[robot_control_manager]
+    dualsense_input -->|drive_command| stabilizer
     imu_node -->|raw_imu| DCM[device_control_manager]
     RCM -->|motor_commands| DCM
     DCM -->|motor_status| RCM
@@ -25,27 +24,23 @@ graph LR
     DCM -->|imu_data| stabilizer
     RCM -->|state_status| stabilizer
     stabilizer -->|run_command| RCM
-    DCM -->|motor_status| data_viewer
-    DCM -->|imu_data| data_viewer
-    DCM -->|latency| data_viewer
-    RCM -->|state_status| data_viewer
 ```
 
-**シミュレーション構成** (`dataflow_sim.yaml`) — device_control_manager + imu_node を mujoco_backend に差し替え
+**シミュレーション構成** (`dataflow_mimic_sim.yaml`) — device_control_manager + imu_node を mujoco_backend に差し替え
 ```mermaid
 graph LR
-    dummy_input -->|state_command| RCM[robot_control_manager]
+    dualsense_input -->|state_command| RCM[robot_control_manager]
+    dualsense_input -->|drive_command| stabilizer
     RCM -->|motor_commands| MJC[mujoco_backend]
     MJC -->|motor_status| RCM
     MJC -->|motor_status| stabilizer
     MJC -->|imu_data| stabilizer
     RCM -->|state_status| stabilizer
     stabilizer -->|run_command| RCM
-    MJC -->|motor_status| data_viewer
-    MJC -->|imu_data| data_viewer
-    RCM -->|state_status| data_viewer
     style MJC fill:#f96,stroke:#333
 ```
+
+値の表示は dataflow に入らない pull 型のツール (`src/python/data_viewer.py`、`tools/gui/web_monitor.py`) で行います。
 
 ## エントリーポイント
 
@@ -85,7 +80,7 @@ public:
 #### Python バックエンド（MuJoCo 等）で差し替える場合
 
 MotorDriver ではなく **dora ノードごと差し替え** ます。
-以下の入出力を満たせば `dataflow_sim.yaml` で接続できます。
+以下の入出力を満たせば `dataflow_mimic_sim.yaml` で接続できます。
 
 | 方向 | 名前 | 型 | 説明 |
 |------|------|----|------|
@@ -120,7 +115,7 @@ public:
 `robot_config` の `controller` フィールドで選択されます（デフォルト: `"angle_pid"`）。
 
 **Python で制御アルゴリズムを差し替える場合:**
-`stabilizer` ノードごと差し替えます（`sysid_controller` と同様）。
+`stabilizer` ノードごと差し替えます。
 以下の入出力を満たしてください。
 
 | 方向 | 名前 | 型 | 説明 |

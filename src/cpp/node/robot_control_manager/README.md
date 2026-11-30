@@ -105,7 +105,6 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 | ノード | 用途 | dataflow |
 |--------|------|----------|
 | `stabilizer` | mimic のバランス制御 | `dataflow_mimic.yaml`, `dataflow_mimic_sim.yaml` |
-| `sysid_controller` | SysID 励起信号 | `dataflow_sysid.yaml`, `dataflow_sim_sysid.yaml` |
 | `rsarm_controller` | RSARM の TCP テレオペ (キー / XR / 方策) と debug / サイン波 | `dataflow_rsarm*.yaml` |
 
 `rsarm_controller` は `rcm_motor_state` 指定時の使い方の実例になっている。

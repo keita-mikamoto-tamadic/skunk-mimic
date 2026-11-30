@@ -2,15 +2,6 @@ version = 1
 revision = 3
 requires-python = ">=3.11"
 
-[manifest]
-members = [
-    "data-recorder",
-    "data-viewer",
-    "dummy-input",
-    "python",
-    "sysid-controller",
-]
-
 [[package]]
 name = "absl-py"
 version = "2.4.0"
@@ -121,26 +112,6 @@ wheels = [
 ]
 
 [[package]]
-name = "data-recorder"
-version = "0.1.0"
-source = { virtual = "data_recorder" }
-dependencies = [
-    { name = "numpy" },
-    { name = "pyarrow" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "numpy" },
-    { name = "pyarrow", specifier = ">=23.0.1" },
-]
-
-[[package]]
-name = "data-viewer"
-version = "0.1.0"
-source = { virtual = "data_viewer" }
-
-[[package]]
 name = "dora-rs"
 source = { directory = "/opt/dora/apis/python/node" }
 dependencies = [
@@ -161,11 +132,6 @@ dev = [
     { name = "pytest", specifier = ">=7.1.1" },
     { name = "ruff", specifier = ">=0.9.1" },
 ]
-
-[[package]]
-name = "dummy-input"
-version = "0.1.0"
-source = { virtual = "dummy_input" }
 
 [[package]]
 name = "etils"
@@ -1032,17 +998,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
-
-[[package]]
-name = "sysid-controller"
-version = "0.1.0"
-source = { virtual = "sysid_controller" }
-dependencies = [
-    { name = "pyarrow" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "pyarrow", specifier = ">=23.0.1" }]
 
 [[package]]
 name = "tabulate"

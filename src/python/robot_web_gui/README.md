@@ -1,6 +1,6 @@
 # robot_web_gui
 
-dummy_input (端末) のブラウザ版。`state_command` (1 byte) を
+状態コマンドを送るブラウザ GUI。`state_command` (1 byte) を
 robot_control_manager (RCM) に送り、`state_status` で現在状態を表示する。
 motor_commands を直接送る `web_controller` と違い、必ず RCM の状態機械を経由する
 (通常運転はこちら、単軸テスト/ゼロ点直接操作は web_controller)。
@@ -39,8 +39,7 @@ ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
   非同期に OFF へ落ちるため)。
 - RUN ゲート: この GUI は `state_status` (1 バイト) だけを見ているため、STOP→READY 遷移からの経過時間
   (interpolation_time + 0.3s) で GUI 側が判定。さらに RCM が黙って拒否するケースに
-  備え、受理 (state==RUN) まで毎 tick RUN を再送する (sysid_controller と同方式、
-  3s でタイムアウト表示)。
+  備え、受理 (state==RUN) まで毎 tick RUN を再送する (3s でタイムアウト表示)。
 - RCM は `rcm_status` (RcmStatus: READY の進捗、コマンドを受理しなかった理由、停止理由) も
   出している。この GUI はまだ購読しておらず、上の時間判定と再送で代用している。
 

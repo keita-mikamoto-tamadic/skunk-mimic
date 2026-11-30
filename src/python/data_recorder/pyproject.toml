@@ -1,9 +1,0 @@
-[project]
-name = "data-recorder"
-version = "0.1.0"
-description = "Data recorder node for system identification"
-requires-python = ">=3.11"
-dependencies = [
-    "pyarrow>=23.0.1",
-    "numpy",
-]

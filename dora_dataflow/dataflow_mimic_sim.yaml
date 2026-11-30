@@ -3,7 +3,6 @@
 # dataflow_mimic.yaml (実機) と同じ制御側 (robot_control_manager + stabilizer + dualsense_input)
 # のまま、デバイス側 (device_control_manager + imu_node) だけを mujoco_backend に差し替える。
 # 制御側の差分は作らない — 実機 yaml を変えたらこちらも揃えること (入力名・ソース・env)。
-# dataflow_sim.yaml は v2 時代 (mimic_v2.json / dummy_input / 30ms watchdog) のもので、こちらとは別物。
 #
 #   dualsense_input ──state_command──▶ robot_control_manager ──motor_commands──▶ mujoco_backend
 #        │                              │  ▲                                       │

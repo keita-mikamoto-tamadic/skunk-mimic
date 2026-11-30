@@ -27,7 +27,8 @@ DCM は成功時 param_dump → settings_result の順で返す。
   FOCTIVE_WEB_GUI_CONTROL   1=操作タブ有効 (既定) / 0=無効 (motor_commands を送らない)
   (電流ステップタブ: capture_request → DCM → capture_result。CONTROL=1 の構成でのみ配線)
   FOCTIVE_WEB_GUI_ENABLE    1=開始/OFF ボタンで "enable" (uint8 1/0) を送る。
-                            motor_commands を別ノード (position_exchanger 等) が持つ構成用。
+                            motor_commands を別ノードが持つ構成用 (今この形の dataflow は無い。
+                            以前の FOCTIVE バイラテラル試験 dataflow_foctive_bilateral.yaml が使っていた)。
                             CONTROL=0 と組み合わせる。
 """
 

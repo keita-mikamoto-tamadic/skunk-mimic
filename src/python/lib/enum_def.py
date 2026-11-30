@@ -1,9 +1,8 @@
 """enum_def.hpp の Python ミラー (手動同期)。
 
 C++ 側 src/cpp/lib/enum_def.hpp が正本。値を変えるときは両方更新すること。
-既存ノード (dummy_input / auto_input / sysid_controller / data_viewer /
-web_controller) には手書きの重複定義が残っている — 新規コードはこのモジュールを
-import する。
+一部の既存ノード (web_controller など) には手書きの重複定義が残っている — 新規コードは
+このモジュールを import する。
 """
 
 from enum import IntEnum, IntFlag

@@ -7,8 +7,8 @@ state_status の最新値を持ち、端末に 10fps で描き直す。web_monit
   * yaml に書かない → 開始バリアに影響しない、起動手順に組み込まなくていい
   * 見たいときだけ robot 上で立てて Ctrl-C で閉じられる
   * WiFi を通さない (robot のローカル coordinator に繋ぐ)
-  * rich 不使用 (ANSI で画面クリア → 再描画の素朴な CUI)。ノード版
-    (data_viewer/data_viewer.py) は受信だけで CPU を食うため、常用はこちら
+  * rich 不使用 (ANSI で画面クリア → 再描画の素朴な CUI)。dora ノードではないので、
+    受信で CPU を食わず、dataflow の start barrier も塞がない
 
 前提: dataflow に `_unstable_debug.enable_debug_inspection: true`
       (dataflow_mimic.yaml は設定済み)。`dora` CLI が要る。

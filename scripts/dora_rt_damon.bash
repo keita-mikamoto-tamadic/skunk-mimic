@@ -23,7 +23,7 @@ pkill -f "dora (coordinator|daemon)"; sleep 1
 # 前回セッションの残骸をここで掃除してから起動する。
 pkill -f "$REPO_DIR/src/cpp/node/.*/build/" 2>/dev/null
 # Python ノード (run_node.bash 経由の spawn / 手動起動の dynamic) も同様に残る。
-pkill -f "data_viewer/data_viewer.py|robot_web_gui/robot_web_gui.py|web_controller/web_controller.py|foctive_web_gui/foctive_web_gui.py" 2>/dev/null
+pkill -f "robot_web_gui/robot_web_gui.py|web_controller/web_controller.py|foctive_web_gui/foctive_web_gui.py" 2>/dev/null
 sleep 1
 $DORA coordinator --interface 0.0.0.0 &
 sleep 2

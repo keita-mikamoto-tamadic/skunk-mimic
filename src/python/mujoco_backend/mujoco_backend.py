@@ -2,8 +2,6 @@
 
 Receives motor_commands (AxisRef[]), runs physics step,
 outputs motor_status (AxisAct[]) + imu_data (ImuData).
-
-Reuses MuJoCoSim class from mujoco_node for simulation logic.
 """
 
 import os

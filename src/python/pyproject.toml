@@ -2,7 +2,6 @@
 name = "python"
 version = "0.1.0"
 description = "Add your description here"
-readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "dora-rs",
@@ -18,8 +17,6 @@ dependencies = [
     "jinja2>=3.1.6",
     "plotly>=6.6.0",
 ]
-[tool.uv.workspace]
-members = ["dummy_input", "data_viewer", "mujoco_node", "sysid_controller", "data_recorder"]
 
 [tool.uv.sources]
 # /opt/dora は各マシンで `sudo ln -s ~/dora /opt/dora` した symlink (マシン非依存パス)

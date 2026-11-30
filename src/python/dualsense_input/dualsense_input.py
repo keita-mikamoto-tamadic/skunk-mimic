@@ -1,4 +1,4 @@
-"""DualSense (PS5) で state_command を送る dora ノード。dummy_input のパッド版。
+"""DualSense (PS5) で state_command を送る dora ノード。
 
 robot_web_gui と同じく RCM の状態機械を経由する (motor_commands を直接送る
 web_controller とは別物)。入力トピックは持たない (出力のみ)。
