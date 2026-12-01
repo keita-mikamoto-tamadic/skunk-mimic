@@ -17,7 +17,8 @@ calibrate.py が求めた外部パラメータ。yaw は机上での立方体の
   image   realsense_camera/image (queue_size: 1 — 最新の 1 枚だけ処理する)
   tick    box_pose を送る周期 (画像の無い間も valid=0 を出すため、画像とは別に持つ)
 
-設定 (ROBOT_CONFIG の "realsense" セクション、パスはリポジトリルート相対):
+設定 (robot_config の perception.realsense。robot_control_manager が配る robot_info から取る。
+パスはリポジトリルート相対):
   cube_config   aprilcube の config.json (例 robot_file/target_cube/config.json)
   extrinsic     calibrate.py が書く外部パラメータ JSON (R_base_cam, t_base_cam)
   calib_points  キャリブ点の CSV (calibrate.py が使う。このノードは読まない)
@@ -38,6 +39,7 @@ import pyarrow as pa
 from dora import Node
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from lib import robot_info
 from lib.image_msg import decode_image, intrinsics_of
 from lib.sensor_data_format import BoxPose, pack_box_pose  # 自動生成
 
@@ -56,10 +58,14 @@ def load_extrinsic(cfg: dict):
 
 
 def main():
-    cfg = cube_pose.load_realsense_cfg(os.environ.get("ROBOT_CONFIG", "robot_config/rsarm_v0.json"))
+    node = Node("realsense_box")
+    info = robot_info.wait(node, "realsense_box")   # 設定は RCM から。届くまで待つ
+    if info is None:
+        return
+    cfg = info.get("perception", {}).get("realsense", {})
     extrinsic = load_extrinsic(cfg)
     if "cube_config" not in cfg:
-        print("[realsense_box] robot_config に realsense.cube_config が無い — valid=0 のみ送信")
+        print("[realsense_box] robot_config に perception.realsense.cube_config が無い — valid=0 のみ送信")
     elif extrinsic is None:
         print("[realsense_box] 外部パラメータ未キャリブ — valid=0 のみ送信 "
               "(realsense_box/calibrate.py を実行)")
@@ -69,7 +75,6 @@ def main():
         R_bc, t_bc, table_z = extrinsic
         z_center = table_z + cube_pose.cube_edge_m(cube_config) / 2.0   # 机上のキューブ中心の高さ
 
-    node = Node("realsense_box")
     detector = detector_intr = None
     detected = False
     last = None   # 直近の有効な BoxPose

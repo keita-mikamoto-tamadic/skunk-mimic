@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FOCTIVE GUI</title>
+<title>FOCTIVE Studio</title>
 <link rel="stylesheet" href="/uPlot.min.css">
 <!--
-  foctive_web_gui.py (同一オリジン) の GUI。
-    GET  /config    軸/パラメータ定義
-    GET  /stream    SSE: {"t","axes":[AxisAct],"servo":[desc],"state","busy","last"}
-    POST /cmd       {"type","axis","params"}         → motor_commands
-    POST /settings  {"op","axis","index","value"}    → settings_request (結果を待って返す)
-  ★ 実モータが動きます。OFF ボタンを常に手元に。自動送信はしません(明示 Send のみ)。
+  FOCTIVE Studio: foctive_checker_gui (__main__.py、同一オリジン) の画面。
+    GET  /config    CAN チャンネル / 今のノード / パラメータ定義
+    GET  /stream    SSE: {"t","axes":[状態],"servo":[説明],"busy","last","nodes_rev","helper"}
+    POST /nodes     {"ids":[1,2]}                    対象のデバイス ID を指定 (全チャンネルに問い合わせる)
+    POST /cmd       {"type","axis","params"}         指令 ({"batch":[...]} で複数軸をまとめて)
+    POST /settings  {"op","axis","index","value"}    設定モード / 電流ステップ (結果を待って返す)
+  ★ 実モータが動きます。OFF ボタンを常に手元に。自動送信はしません (明示 Send のみ)。
 -->
 <link rel="stylesheet" href="/_gui/gui.css">
 <style>
@@ -19,6 +20,16 @@
   :root { --page-width: 1000px; }
   /* 表: 選択中の軸の行 */
   tr.sel td { background: #161b24; }
+  /* ノードの指定: デバイス ID の入力欄 (ノード数ぶん並ぶ) */
+  #node-ids input { width: 4rem; }
+  /* 操作: 軸ごとの行。値のセルはモードで打てる場所が変わる (打てないセルは薄くする) */
+  #ctl-table { width: 100%; }   /* ページの幅に収める (セルの入力欄は列の幅いっぱい) */
+  #ctl-table th { white-space: nowrap; }
+  #ctl-table td { vertical-align: bottom; }
+  #ctl-table input, #ctl-table select { width: 100%; box-sizing: border-box; }
+  #ctl-table input:disabled { opacity: .22; }
+  #ctl-table td:nth-child(2) { min-width: 8.6rem; }
+  #ctl-table .cap { display: block; height: 1rem; font-size: .7rem; color: var(--muted); white-space: nowrap; }
   /* タブ */
   .tabs { display: flex; gap: .3rem; margin: 1rem 0 0; border-bottom: 1px solid var(--line); }
   .tabs button { border-radius: 6px 6px 0 0; border-bottom: none; padding: .45rem 1rem; }
@@ -36,24 +47,33 @@
 </style>
 </head>
 <body>
-<h1 id="title">FOCTIVE GUI</h1>
+<h1 id="title">FOCTIVE Studio</h1>
 
-<button class="send" id="start" style="display:none;width:100%;padding:.7rem;font-size:1.05rem;margin-bottom:.5rem">▶ 開始</button>
 <button class="estop" id="off">■ OFF (全軸)</button>
+
+<fieldset>
+  <legend>ノード (対象のデバイス ID)</legend>
+  <div class="row">
+    <label>ノード数<input id="node-count" type="number" min="1" step="1" value="1" style="width:4.5rem"></label>
+    <div id="node-ids" class="row"></div>
+    <button class="send" id="node-apply">Auto alloc device ID</button>
+  </div>
+  <p class="note warn">指定した ID を全チャンネルに問い合わせ、応答のあったチャンネルに割り当てます。
+    問い合わせには Idle を送るので、指定したデバイスはサーボ OFF になります。</p>
+</fieldset>
 
 <div class="bar">
   <label style="flex-direction:row;align-items:center;gap:.4rem;font-size:.9rem;color:#e6e6e6">対象軸
     <select id="axis"></select></label>
   <span class="sep"></span>
   <span id="link" class="pill">connecting…</span>
-  <span id="robot" class="pill" style="display:none"></span>
   <span id="busy" class="pill warn" style="display:none"></span>
   <span>last: <span id="last" style="color:#7cc4ff">(none)</span></span>
 </div>
 
 <table class="data">
   <thead><tr>
-    <th class="l">axis</th><th>dev</th><th class="l">指令</th><th>pos [rad]</th><th>vel [rad/s]</th>
+    <th class="l">axis</th><th class="l">CAN</th><th class="l">指令</th><th>pos [rad]</th><th>vel [rad/s]</th>
     <th>torq [Nm]</th><th>i_d [A]</th><th>i_q [A]</th><th>fault</th>
   </tr></thead>
   <tbody id="rows"></tbody>
@@ -71,78 +91,27 @@
 <div id="chart"></div>
 
 <div class="tabs">
-  <button data-tab="ctl" id="tab-ctl-btn">操作</button>
+  <button data-tab="ctl">操作</button>
   <button data-tab="prm">パラメータ</button>
-  <button data-tab="cap" id="tab-cap-btn">電流ステップ</button>
+  <button data-tab="cap">電流ステップ</button>
 </div>
 
 <!-- ===== 操作 ===== -->
 <div class="tab" id="tab-ctl">
-  <fieldset data-type="v">
-    <legend>電圧制御 (VOLTAGE) ― キャリブ不要</legend>
-    <div class="row">
-      <label>volt_d<input data-p="volt_d" type="number" step="0.1" value="0"></label>
-      <label>volt_q<input data-p="volt_q" type="number" step="0.1" value="0"></label>
-      <label>vir_ang_freq<input data-p="vir_ang_freq" type="number" step="1" value="0"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
-  <p class="note warn">↓ 閉ループ制御は事前に電気角キャリブが必要 (パラメータタブ)</p>
-  <fieldset data-type="c">
-    <legend>電流制御 (CURRENT)</legend>
-    <div class="row">
-      <label>cur_d<input data-p="cur_d" type="number" step="0.1" value="0"></label>
-      <label>cur_q<input data-p="cur_q" type="number" step="0.1" value="0"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
-  <fieldset data-type="vel">
-    <legend>速度制御 (VELOCITY / impedance)</legend>
-    <div class="row">
-      <label>vel [rad/s]<input data-p="vel" type="number" step="0.5" value="0"></label>
-      <label>kp<input data-p="kp" type="number" step="0.1" value="1"></label>
-      <label>kd<input data-p="kd" type="number" step="0.1" value="1"></label>
-      <label>accel_limit<input data-p="accel" type="number" step="1" value="0"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
-  <fieldset data-type="p">
-    <legend>位置制御 (POSITION / impedance)</legend>
-    <div class="row">
-      <label>pos [rad]<input data-p="pos" type="number" step="0.1" value="0"></label>
-      <label>kp<input data-p="kp" type="number" step="0.1" value="1"></label>
-      <label>kd<input data-p="kd" type="number" step="0.1" value="1"></label>
-      <label>accel_limit<input data-p="accel" type="number" step="1" value="0"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
-  <fieldset data-type="pd">
-    <legend>インピーダンス (POSITION_PD)</legend>
-    <div class="row">
-      <label>pos [rad]<input data-p="pos" type="number" step="0.1" value="0"></label>
-      <label>vel [rad/s]<input data-p="vel" type="number" step="0.5" value="0"></label>
-      <label>torq (FF)<input data-p="torq" type="number" step="0.1" value="0"></label>
-      <label>kp_scale<input data-p="kp" type="number" step="0.1" value="1"></label>
-      <label>kd_scale<input data-p="kd" type="number" step="0.1" value="1"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
-  <fieldset data-type="cpos">
-    <legend>カスケードPID 位置</legend>
-    <div class="row">
-      <label>pos [rad]<input data-p="pos" type="number" step="0.1" value="0"></label>
-      <label>accel_limit<input data-p="accel" type="number" step="1" value="0"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
-  <fieldset data-type="cvel">
-    <legend>カスケードPID 速度</legend>
-    <div class="row">
-      <label>vel [rad/s]<input data-p="vel" type="number" step="0.5" value="0"></label>
-      <label>accel_limit<input data-p="accel" type="number" step="1" value="0"></label>
-      <button class="send">Send</button>
-    </div>
-  </fieldset>
+  <p class="note warn">VOLTAGE 以外 (閉ループ) は事前に電気角キャリブが必要 (パラメータタブ)。
+    送るのは Send を押したときだけ。モードを切り替えるときは自動で OFF を挟みます。</p>
+  <table class="data" id="ctl-table">
+    <thead><tr>
+      <th>device ID</th><th class="l">mode</th>
+      <th class="l">value 1</th><th class="l">value 2</th><th class="l">value 3</th>
+      <th class="l">kp scale</th><th class="l">kd scale</th><th class="l">accel limit</th><th></th>
+    </tr></thead>
+    <tbody id="ctl-rows"></tbody>
+  </table>
+  <div class="row">
+    <button class="send" id="ctl-send-all">Send all</button>
+    <span class="note">Send all = 全部の行を、表示どおりにまとめて送る (OFF の行は OFF)</span>
+  </div>
 </div>
 
 <!-- ===== パラメータ ===== -->
@@ -184,10 +153,10 @@
       <label>pos [rad]<input id="setpos-v" type="number" step="0.1" value="0"></label>
       <button id="setpos">設定</button>
     </div>
-    <p class="note warn" style="display:block">ストッパーに押し当てた姿勢で、config の機械リミット
-      (mech_lim_max / mech_lim_min) をパラメータ pos_out_mx / pos_out_mn に書き、現在位置をその値にする
-      (cmd=111 / 112)。バーニア有効時は、この位置が絶対位置の判別範囲の上端 / 下端になる
-      (可動範囲の途中で折り返さない)。残すには EEPROM 保存:</p>
+    <p class="note warn" style="display:block">ストッパーに押し当てた姿勢で、現在位置をパラメータ
+      pos_out_mx [25] / pos_out_mn [26] の値にする (cmd=111 / 112)。ストッパーの角度は、先に上の表で
+      pos_out_mx / pos_out_mn に書いておく (ボタンには読み出した値が出ます)。バーニア有効時は、この位置が
+      絶対位置の判別範囲の上端 / 下端になる (可動範囲の途中で折り返さない)。残すには EEPROM 保存:</p>
     <div class="row">
       <button id="setpos-max">max にセット</button>
       <button id="setpos-min">min にセット</button>
@@ -220,7 +189,7 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-let CFG = null, PARAMS = [], current = {};   // current[name] = 読み出し値
+let CFG = null, PARAMS = [], current = {};   // current[name] = 選択軸から読み出した値
 
 function log(msg, cls){
   const d = document.createElement("div");
@@ -228,52 +197,149 @@ function log(msg, cls){
   if (cls === "err") d.style.color = "#f99"; else if (cls === "ok") d.style.color = "#9f9";
   $("log").prepend(d);
 }
-const axisSel = () => { const v = $("axis").value; return v === "all" ? "all" : parseInt(v, 10); };
-const prmAxis = () => axisSel();   // "all" のときは settings() 側で弾く
+const axisSel = () => parseInt($("axis").value, 10);   // 対象軸 (パラメータ・電流ステップの相手)
+const prmAxis = axisSel;
+const devName = i => CFG.nodes[i] ? `dev ${CFG.nodes[i].device_id}` : `axis ${i}`;
 const fmt = (v, t) => t === "int" ? String(v) : (+v).toPrecision(6).replace(/\.?0+(e|$)/, "$1");
+
+async function postJson(url, body){
+  const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(body) });
+  return r.json();
+}
+
+// ---- ノードの指定 ---------------------------------------------------------
+function savedIds(){
+  try { const v = JSON.parse(localStorage.getItem("foctive_checker_ids")); if (Array.isArray(v)) return v; } catch (_) {}
+  return [];
+}
+function renderNodeInputs(ids){
+  const n = Math.max(1, Math.min(CFG.max_nodes, parseInt($("node-count").value, 10) || 1));
+  const old = [...$("node-ids").querySelectorAll("input")].map(i => i.value);
+  $("node-ids").innerHTML = Array.from({ length: n }, (_, i) => {
+    const v = ids && ids[i] !== undefined ? ids[i] : (old[i] !== undefined ? old[i] : i + 1);
+    return `<label>ID ${i}<input type="number" min="0" max="63" step="1" value="${v}"></label>`;
+  }).join("");
+}
+$("node-count").oninput = () => renderNodeInputs();
+$("node-apply").onclick = async () => {
+  const ids = [...$("node-ids").querySelectorAll("input")].map(i => parseInt(i.value, 10));
+  if (ids.some(v => !(v >= 0 && v <= 63))) { log("デバイス ID は 0〜63", "err"); return; }
+  if (!confirm(`デバイス ${ids.join(", ")} を問い合わせます。これらのデバイスはサーボ OFF になります。`)) return;
+  try {
+    const j = await postJson("/nodes", { ids });
+    if (!j.ok) { log("ノード指定: " + j.error, "err"); return; }
+    try { localStorage.setItem("foctive_checker_ids", JSON.stringify(ids)); } catch (_) {}
+    for (const w of j.warnings || []) log(w, "err");
+    const lost = j.nodes.filter(n => n.ifname === null);
+    log("ノード: " + j.nodes.map(n => `dev ${n.device_id} → ${n.ifname ?? "応答なし"}`).join(", "),
+        lost.length ? "err" : "ok");
+    await loadConfig();
+  } catch (e) { log("ノード指定: network error", "err"); }
+};
 
 // ---- 操作 --------------------------------------------------------------
 async function sendCmd(type, params, axis){
   try {
-    const r = await fetch("/cmd", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ type, params, axis }) });
-    const j = await r.json();
-    if (j.ok) log("sent: " + j.queued, "ok"); else log("error: " + j.error, "err");
-  } catch (e) { log("network error", "err"); }
-}
-async function sendEnable(on){
-  try {
-    const r = await fetch("/enable", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ on }) });
-    const j = await r.json();
-    if (j.ok) log(on ? "開始" : "OFF (停止)", "ok"); else log("error: " + j.error, "err");
+    const j = await postJson("/cmd", { type, params, axis });
+    if (j.ok) { log("sent: " + j.queued, "ok"); for (const w of j.warnings || []) log(w, "err"); }
+    else log("error: " + j.error, "err");
   } catch (e) { log("network error", "err"); }
 }
 // 大きい OFF ボタンは常に全軸 OFF (緊急用)。届かなかったらボタン自体で知らせる
 gui.estop($("off"), async () => {
-  if (CFG.enable) await gui.post("/enable", { on: false });
-  if (CFG.control) {
-    const j = await gui.post("/cmd", { type: "off", params: {}, axis: "all" });
-    log("sent: " + j.queued, "ok");
+  const j = await gui.post("/cmd", { type: "off", params: {}, axis: "all" });
+  log("sent: " + j.queued, "ok");
+});
+
+// 操作タブ: 軸ごとに 1 行。左から device ID、mode、値のセル 6 つ (value 1〜3、kp scale、kd scale、accel limit)。
+// どのセルに打てるかはモードで決まる (cells: セルごとの値の名前 = /cmd の params のキー。null は打てない)。
+// value 1〜3 は意味がモードで変わるので、セルの上に名前を出す。
+const MODES = [
+  { name: "OFF",         type: "off",  cells: [null, null, null, null, null, null] },
+  { name: "VOLTAGE",     type: "v",    cells: ["volt_d", "volt_q", "vir_ang_freq", null, null, null] },
+  { name: "CURRENT",     type: "c",    cells: ["cur_d", "cur_q", null, null, null, null] },
+  { name: "VELOCITY",    type: "vel",  cells: ["vel", null, null, "kp", "kd", "accel"] },
+  { name: "POSITION",    type: "p",    cells: ["pos", null, null, "kp", "kd", "accel"] },
+  { name: "IMPEDANCE",   type: "pd",   cells: ["pos", "vel", "torq", "kp", "kd", null] },
+  { name: "CASCADE_POS", type: "cpos", cells: ["pos", null, null, null, null, "accel"] },
+  { name: "CASCADE_VEL", type: "cvel", cells: ["vel", null, null, null, null, "accel"] },
+];
+const CELL_COUNT = 6;
+const CELL_LABEL = { volt_d: "volt_d [V]", volt_q: "volt_q [V]", vir_ang_freq: "vir_ang_freq", cur_d: "cur_d [A]",
+                     cur_q: "cur_q [A]", vel: "vel [rad/s]", pos: "pos [rad]", torq: "torq FF [Nm]" };
+const CELL_STEP = { volt_d: 0.1, volt_q: 0.1, vir_ang_freq: 1, cur_d: 0.1, cur_q: 0.1, vel: 0.5, pos: 0.1, torq: 0.1,
+                    kp: 0.1, kd: 0.1, accel: 1 };
+const cellDefault = f => (f === "kp" || f === "kd") ? "1" : "0";
+const modeOf = name => MODES.find(m => m.name === name);
+// 選んだモードと打った値は device ID ごとに覚えておく (モードを戻すと前に打った値が戻る。
+// 別のモードの値をそのまま引き継がない: volt_q に打った数字が pos や torq になると危ない)
+const ctlMode = {}, ctlValues = {};
+
+function fillCtlRow(tr){
+  const dev = CFG.nodes[+tr.dataset.axis].device_id, mode = modeOf(tr.dataset.mode);
+  const saved = (ctlValues[dev] || {})[mode.name] || {};
+  tr.querySelectorAll("input[data-cell]").forEach(inp => {
+    const cell = +inp.dataset.cell, f = mode.cells[cell];
+    inp.disabled = !f;
+    inp.value = f ? (saved[f] ?? cellDefault(f)) : "";
+    inp.step = f ? CELL_STEP[f] : "any";
+    inp.dataset.field = f || "";
+    inp.previousElementSibling.textContent = f && cell < 3 ? CELL_LABEL[f] : "";
+  });
+}
+function storeCtlRow(tr){
+  const dev = CFG.nodes[+tr.dataset.axis].device_id, values = {};
+  tr.querySelectorAll("input[data-cell]").forEach(inp => { if (inp.dataset.field) values[inp.dataset.field] = inp.value; });
+  (ctlValues[dev] ??= {})[tr.dataset.mode] = values;
+}
+function rowCommand(tr){
+  const params = {};
+  tr.querySelectorAll("input[data-cell]").forEach(inp => {
+    if (inp.dataset.field) params[inp.dataset.field] = parseFloat(inp.value) || 0;
+  });
+  return { axis: +tr.dataset.axis, type: modeOf(tr.dataset.mode).type, params };
+}
+function renderCtlRows(){
+  if (!CFG.nodes.length) {
+    $("ctl-rows").innerHTML = `<tr><td colspan="9" style="text-align:center;color:#667">ノード (デバイス ID) を指定してください</td></tr>`;
+    return;
   }
-});
-$("start").onclick = () => sendEnable(true);
-document.querySelectorAll("fieldset[data-type] button.send").forEach(btn => {
-  btn.onclick = () => {
-    const fs = btn.closest("fieldset"), params = {};
-    fs.querySelectorAll("input[data-p]").forEach(i => params[i.dataset.p] = parseFloat(i.value) || 0);
-    sendCmd(fs.dataset.type, params, axisSel());
-  };
-});
+  const cells = Array.from({ length: CELL_COUNT }, (_, c) =>
+    `<td class="l"><span class="cap"></span><input type="number" data-cell="${c}"></td>`).join("");
+  const options = MODES.map(m => `<option>${m.name}</option>`).join("");
+  $("ctl-rows").innerHTML = CFG.nodes.map((nd, i) =>
+    `<tr data-axis="${i}"><td>${nd.device_id}</td><td class="l"><select class="mode">${options}</select></td>`
+    + cells + `<td><button class="send">Send</button></td></tr>`).join("");
+  $("ctl-rows").querySelectorAll("tr").forEach(tr => {
+    const dev = CFG.nodes[+tr.dataset.axis].device_id, sel = tr.querySelector("select.mode");
+    sel.value = tr.dataset.mode = ctlMode[dev] || "OFF";
+    fillCtlRow(tr);
+    sel.onchange = () => {
+      storeCtlRow(tr);
+      ctlMode[dev] = tr.dataset.mode = sel.value;
+      fillCtlRow(tr);
+    };
+    tr.querySelectorAll("input[data-cell]").forEach(inp => inp.oninput = () => storeCtlRow(tr));
+    tr.querySelector("button.send").onclick = () => { const c = rowCommand(tr); sendCmd(c.type, c.params, c.axis); };
+  });
+}
+$("ctl-send-all").onclick = async () => {
+  const batch = [...$("ctl-rows").querySelectorAll("tr[data-axis]")].map(rowCommand);
+  if (!batch.length) { log("先にノード (デバイス ID) を指定してください", "err"); return; }
+  try {
+    const j = await postJson("/cmd", { batch });
+    if (j.ok) { log("sent: " + j.queued, "ok"); for (const w of j.warnings || []) log(w, "err"); }
+    else log("error: " + j.error, "err");
+  } catch (e) { log("network error", "err"); }
+};
 
 // ---- 設定 --------------------------------------------------------------
 async function settings(op, extra){
-  if (prmAxis() === "all") { log("パラメータ操作は軸を 1 つ選んでください", "err"); return { ok:false }; }
+  if (!CFG.nodes.length) { log("先にノード (デバイス ID) を指定してください", "err"); return { ok:false }; }
   const body = Object.assign({ op, axis: prmAxis() }, extra || {});
   try {
-    const r = await fetch("/settings", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify(body) });
-    const j = await r.json();
+    const j = await postJson("/settings", body);
     if (!j.ok) log(`${op}: ${j.error}`, "err");
     return j;
   } catch (e) { log(`${op}: network error`, "err"); return { ok:false }; }
@@ -295,12 +361,14 @@ function renderParams(){
   });
   const lut = current.elec_angle_ofs;
   $("lut").textContent = lut ? lut.map((v, i) => (i % 8 ? "" : `\n[${String(i).padStart(2)}] `) + String(v).padStart(11)).join("") : "";
+  renderLimButtons();
 }
 const isChanged = (p, s) => s !== "" && (!(p.name in current) || +s !== +fmt(current[p.name], p.type));
 
 async function readAll(){
   const j = await settings("readall");
   if (j.ok) { current = j.params; renderParams(); log("全パラメータ読み出し OK", "ok"); }
+  return j.ok;
 }
 async function writeParam(p, s){
   if (s === "" || isNaN(+s)) { log(`${p.name}: 数値を入力`, "err"); return false; }
@@ -322,25 +390,25 @@ $("writechg").onclick = async () => {
   for (const { p, s } of rows) { if (!await writeParam(p, s)) break; }
 };
 $("save").onclick = async () => {
-  if (!confirm("現在の RAM 上のパラメータを EEPROM に保存しますか？")) return;
+  if (!confirm(`${devName(prmAxis())} の RAM 上のパラメータを EEPROM に保存しますか？`)) return;
   const j = await settings("save");
   if (j.ok) log("EEPROM 保存 OK", "ok");
 };
 $("load").onclick = async () => {
-  if (!confirm("全パラメータを初期値に戻します (キャリブ結果も消えます)。よろしいですか？")) return;
+  if (!confirm(`${devName(prmAxis())} の全パラメータを初期値に戻します (キャリブ結果も消えます)。よろしいですか？`)) return;
   const j = await settings("load");
   if (j.ok) { current = j.params; renderParams(); log("初期値ロード OK (保存はまだ)", "ok"); }
 };
 $("calib").onclick = async () => {
   const v = parseFloat($("calib-v").value);
-  if (!confirm(`軸 ${prmAxis()} を volt_d=${v} V でキャリブします。モータが回ります。`)) return;
-  log("キャリブ中… (最大 10 秒)");
+  if (!confirm(`${devName(prmAxis())} を volt_d=${v} V でキャリブします。モータが回ります。`)) return;
+  log("キャリブ中… (数秒〜十数秒、最大 30 秒。止めるときは端末で Ctrl-C)");
   const j = await settings("calib", { value: v });
   if (j.ok) log(`キャリブ完了 (pos=${j.pos.toFixed(4)})`, "ok");
 };
 $("fcalib").onclick = async () => {
-  if (!confirm(`軸 ${prmAxis()} の摩擦キャリブを実行します。\nモータが正転・逆転します。無負荷・自由回転になっていますか？`)) return;
-  log("摩擦キャリブ中… (約 40 秒、最大 60 秒)");
+  if (!confirm(`${devName(prmAxis())} の摩擦キャリブを実行します。\nモータが正転・逆転します。無負荷・自由回転になっていますか？`)) return;
+  log("摩擦キャリブ中… (約 40 秒、最大 60 秒。止めるときは端末で Ctrl-C)");
   const j = await settings("fcalib");
   if (!j.ok) return;
   log("摩擦キャリブ完了。推定値を読み出します", "ok");
@@ -353,39 +421,31 @@ $("setpos").onclick = async () => {
   const j = await settings("setpos", { value: v });
   if (j.ok) log(`現在位置 → ${v} (offset=${j.offset.toFixed(4)})`, "ok");
 };
-// config の機械リミットでセット (ストッパー押し当て用)。ボタン表記は選択軸に追従
+// ストッパー位置のセット (cmd=111 / 112)。値はファームのパラメータ pos_out_mx / pos_out_mn なので、
+// 何の値になるかを見せるために、先に読み出してあるときだけ押せる
 const deg = r => (r * 180 / Math.PI).toFixed(1);
+const PN = { max: "mx", min: "mn" };
 function renderLimButtons(){
-  const ax = prmAxis() === "all" ? null : CFG.axes[prmAxis()];
   for (const side of ["max", "min"]) {
-    const v = ax ? ax[`mech_lim_${side}`] : null;
-    $(`setpos-${side}`).textContent = v === null ? `${side} にセット`
-      : `${side} にセット (${v} rad = ${deg(v)}°)`;
-    $(`setpos-${side}`).disabled = v === null;
+    const v = current[`pos_out_${PN[side]}`];
+    $(`setpos-${side}`).textContent = v === undefined ? `${side} にセット (先に「全読み出し」)`
+      : `${side} にセット (pos_out_${PN[side]} = ${fmt(v, "float")} rad = ${deg(v)}°)`;
+    $(`setpos-${side}`).disabled = v === undefined;
   }
 }
-const PN = { max: "mx", min: "mn" };
 async function setposLimit(side){
-  if (prmAxis() === "all") return;
-  const ax = CFG.axes[prmAxis()], v = ax[`mech_lim_${side}`];
-  if (!confirm(`軸 ${prmAxis()} (${ax.name}) を ${side} 側ストッパーに押し当てていますか？\n`
-             + `pos_out_${PN[side]} に mech_lim_${side} = ${v} rad (${deg(v)}°) を書き、`
-             + `現在位置をその値にセットします。`)) return;
-  // 1. config のストッパー角をパラメータに書く  2. cmd=111 / 112 で現在位置をその値にする
-  const p = PARAMS.find(q => q.name === `pos_out_${PN[side]}`);
-  if (!p) { log(`pos_out_${PN[side]} がパラメータ一覧に無い`, "err"); return; }
-  const w = await settings("pwrite", { index: p.index, value: v });
-  if (!w.ok) return;
-  current[p.name] = w.value; renderParams();
+  const name = `pos_out_${PN[side]}`, v = current[name];
+  if (v === undefined) return;
+  if (!confirm(`${devName(prmAxis())} を ${side} 側ストッパーに押し当てていますか？\n`
+             + `現在位置を ${name} = ${fmt(v, "float")} rad (${deg(v)}°) にセットします。`)) return;
   const j = await settings(`setpos_${side}`);
   if (!j.ok) return;
-  log(`現在位置 → pos_out_${PN[side]} ${v} rad (offset=${j.offset.toFixed(4)})`, "ok");
+  log(`現在位置 → ${name} ${fmt(v, "float")} rad (offset=${j.offset.toFixed(4)})`, "ok");
   await readAll();  // anyval_pos_offset / multiturn_bit がファーム側で変わるので表を読み直す
 }
 $("setpos-max").onclick = () => setposLimit("max");
 $("setpos-min").onclick = () => setposLimit("min");
 
-// ---- タブ --------------------------------------------------------------
 // ---- 電流ステップ (RAM キャプチャ) ----------------------------------------
 let capPlot = null, capLast = null;
 function capStats(y, target, dt){
@@ -420,7 +480,7 @@ $("cap-run").onclick = async () => {
   const ch = parseInt($("cap-ch").value, 10), amp = parseFloat($("cap-amp").value);
   const num = parseInt($("cap-num").value, 10), dt = parseFloat($("cap-dt").value) * 1e-6;
   if (!(num >= 1 && num <= 400)) { log("点数は 1〜400", "err"); return; }
-  if (!confirm(`軸 ${prmAxis()} に ${ch === 0 ? "d" : "q"} 軸 ${amp} A のステップを掛けます。${ch === 1 ? "\n軸が回ります。" : ""}`)) return;
+  if (!confirm(`${devName(prmAxis())} に ${ch === 0 ? "d" : "q"} 軸 ${amp} A のステップを掛けます。${ch === 1 ? "\n軸が回ります。" : ""}`)) return;
   log(`電流ステップ実行 (${ch === 0 ? "cur_d" : "cur_q"} ${amp} A, ${num} 点)…`);
   const j = await settings("capture", { channel: ch, value: amp, num_samples: num });
   if (j.data && j.data.length) {
@@ -441,10 +501,11 @@ $("cap-csv").onclick = () => {
 };
 addEventListener("resize", () => { if (capPlot) capPlot.setSize({ width: $("cap-chart").clientWidth, height: 320 }); });
 
+// ---- タブ --------------------------------------------------------------
 function showTab(name){
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
-  try { localStorage.setItem("foctive_gui_tab", name); } catch (_) {}
+  try { localStorage.setItem("foctive_checker_tab", name); } catch (_) {}
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -453,7 +514,7 @@ const FIELDS = ["position", "velocity", "torque", "cur_d", "cur_q"];
 const fieldShow = { position:false, velocity:true, torque:true, cur_d:true, cur_q:true };
 const MAX_SEC = 120;
 const color = i => `hsl(${(i * 47) % 360} 72% 60%)`;
-let u = null, nAxes = 0, defs = [], xs = [], cols = [], live = true, windowSec = 10, queued = false;
+let u = null, nAxes = -1, defs = [], xs = [], cols = [], live = true, windowSec = 10, queued = false;
 
 $("fields").innerHTML = FIELDS.map(f =>
   `<label style="flex-direction:row;display:inline-flex;gap:.2rem;margin-right:.4rem"><input type="checkbox" style="width:auto" data-f="${f}" ${fieldShow[f] ? "checked" : ""}>${f}</label>`).join("");
@@ -464,7 +525,7 @@ $("fields").querySelectorAll("input").forEach(cb => cb.onchange = () => {
 function buildChart(n){
   nAxes = n; defs = [];
   for (let ai = 0; ai < n; ai++) for (const f of FIELDS)
-    defs.push({ ai, field: f, label: (CFG?.axes[ai]?.name ?? "ax" + ai) + "." + f });
+    defs.push({ ai, field: f, label: devName(ai).replace(" ", "") + "." + f });
   xs = []; cols = defs.map(() => []);
   const series = [{}].concat(defs.map((d, i) => ({ label: d.label, stroke: color(i), width: 1.4,
     show: fieldShow[d.field], spanGaps: true, value: (_, v) => v == null ? "--" : v.toFixed(4) })));
@@ -477,7 +538,8 @@ function buildChart(n){
 function pushSample(t, axes){
   if (!u || axes.length !== nAxes) buildChart(axes.length);
   xs.push(t);
-  defs.forEach((d, i) => cols[i].push(axes[d.ai] ? axes[d.ai][d.field] : null));
+  // 応答の無い軸は線を切る (値を 0 として描かない)
+  defs.forEach((d, i) => { const a = axes[d.ai]; cols[i].push(a && a.alive ? a[d.field] : null); });
   while (xs.length > 2 && t - xs[0] > MAX_SEC) { xs.shift(); cols.forEach(c => c.shift()); }
   if (queued) return; queued = true;
   requestAnimationFrame(() => {
@@ -494,17 +556,23 @@ $("clear").onclick = () => { xs.length = 0; cols.forEach(c => c.length = 0); if 
 addEventListener("resize", () => { if (u) u.setSize({ width: $("chart").clientWidth, height: 320 }); });
 
 // ---- ステータス表 + SSE -------------------------------------------------
-const ROBOT_STATE = ["OFF", "STOP", "READY", "RUN"];
-let lastMsg = 0;
+let lastMsg = 0, helperOk = true, reloading = false;
+const num = (v, d) => v == null ? "--" : (+v).toFixed(d);
 function renderRows(msg){
+  if (!CFG.nodes.length) {
+    $("rows").innerHTML = `<tr><td colspan="9" style="text-align:center;color:#667">ノード (デバイス ID) を指定してください</td></tr>`;
+    return;
+  }
   const sel = axisSel();
-  $("rows").innerHTML = CFG.axes.map((ax, i) => {
+  $("rows").innerHTML = CFG.nodes.map((nd, i) => {
     const a = msg.axes[i];
-    const v = k => a ? a[k] : NaN;
-    return `<tr class="${a && a.fault ? "fault" : ""} ${sel === i || sel === "all" ? "sel" : ""}">`
-      + `<td class="l">[${i}] ${ax.name}</td><td>${ax.device_id}</td><td class="l">${msg.servo[i] ?? ""}</td>`
-      + `<td>${v("position").toFixed(4)}</td><td>${v("velocity").toFixed(3)}</td><td>${v("torque").toFixed(3)}</td>`
-      + `<td>${v("cur_d").toFixed(3)}</td><td>${v("cur_q").toFixed(3)}</td><td>${a ? a.fault : "-"}</td></tr>`;
+    const alive = a && a.alive;
+    const v = (k, d) => alive ? num(a[k], d) : "--";
+    return `<tr class="${!alive || a.fault ? "fault" : ""} ${sel === i ? "sel" : ""}">`
+      + `<td class="l">[${i}] dev ${nd.device_id}</td><td class="l">${nd.ifname ?? "応答なし"}</td>`
+      + `<td class="l">${msg.servo[i] ?? ""}</td>`
+      + `<td>${v("position", 4)}</td><td>${v("velocity", 3)}</td><td>${v("torque", 3)}</td>`
+      + `<td>${v("cur_d", 3)}</td><td>${v("cur_q", 3)}</td><td>${alive ? a.fault : "応答なし"}</td></tr>`;
   }).join("");
 }
 function connect(){
@@ -512,10 +580,13 @@ function connect(){
   es.onmessage = e => {
     let msg; try { msg = JSON.parse(e.data); } catch (_) { return; }
     lastMsg = performance.now();
+    helperOk = msg.helper;
+    if (msg.nodes_rev !== CFG.nodes_rev) {    // 別の画面でノードが指定し直された
+      if (!reloading) { reloading = true; loadConfig().finally(() => reloading = false); }
+      return;
+    }
     renderRows(msg);
     $("last").textContent = msg.last;
-    if (msg.state !== null) { $("robot").style.display = ""; $("robot").textContent = "robot: " + (ROBOT_STATE[msg.state] ?? msg.state); }
-    if (msg.enabled !== null) { $("robot").style.display = ""; $("robot").textContent = msg.enabled ? "外部制御: 動作中" : "外部制御: 停止"; $("robot").className = "pill " + (msg.enabled ? "warn" : ""); }
     $("busy").style.display = msg.busy ? "" : "none";
     $("busy").textContent = "設定処理中: " + msg.busy;
     if (msg.axes.length) pushSample(msg.t, msg.axes);
@@ -523,30 +594,34 @@ function connect(){
 }
 setInterval(() => {
   const ok = performance.now() - lastMsg < 1000;
-  $("link").textContent = ok ? "connected" : "no data (node 停止?)";
-  $("link").className = "pill " + (ok ? "ok" : "err");
+  $("link").textContent = !ok ? "no data (GUI 停止?)" : helperOk ? "connected" : "foctive_checker が応答しない";
+  $("link").className = "pill " + (ok && helperOk ? "ok" : "err");
 }, 500);
 
 // ---- 初期化 -------------------------------------------------------------
-(async () => {
+async function loadConfig(){
   CFG = await (await fetch("/config")).json();
   PARAMS = CFG.params;
-  $("title").textContent = `FOCTIVE GUI — ${CFG.robot_name}`;
-  CFG.axes.forEach((ax, i) => $("axis").add(new Option(`[${i}] ${ax.name} (dev ${ax.device_id})`, i)));
-  if (CFG.axes.length > 1) $("axis").add(new Option("全軸 (all) ※操作のみ", "all"));
-  // パラメータ表は選択軸のもの。軸を変えたら前の軸の値を残さない (誤書き込み防止)
-  $("axis").onchange = () => { current = {}; renderParams(); renderLimButtons(); };
-  renderLimButtons();
-  if (!CFG.control) {   // ロボット構成: 操作は RCM が持つ
-    $("tab-ctl-btn").style.display = "none";
-    $("tab-cap-btn").style.display = "none";   // capture_request は操作構成でだけ DCM に配線
-    if (!CFG.enable) $("off").style.display = "none";
-  }
-  if (CFG.enable) $("start").style.display = "";
-  let tab = CFG.control ? "ctl" : "prm";
-  try { const t = localStorage.getItem("foctive_gui_tab"); if (t && (CFG.control || t === "prm")) tab = t; } catch (_) {}
-  showTab(tab);
+  $("title").textContent = `FOCTIVE Studio — ${CFG.channels.join(", ")}`;
+  $("node-count").max = CFG.max_nodes;
+  const ids = CFG.nodes.length ? CFG.nodes.map(n => n.device_id) : savedIds();
+  if (ids.length) $("node-count").value = ids.length;
+  renderNodeInputs(ids);
+  $("axis").innerHTML = "";
+  CFG.nodes.forEach((nd, i) => $("axis").add(new Option(`[${i}] dev ${nd.device_id} (${nd.ifname ?? "応答なし"})`, i)));
+  current = {};          // パラメータ表は選択軸のもの。ノードが変わったら前の値を残さない
   renderParams();
+  renderCtlRows();
+  renderRows({ axes: [], servo: [] });
+  if (u) { u.destroy(); u = null; nAxes = -1; }
+}
+(async () => {
+  await loadConfig();
+  // 軸を変えたら前の軸の値を残さない (誤書き込み防止)
+  $("axis").onchange = () => { current = {}; renderParams(); };
+  let tab = "ctl";
+  try { const t = localStorage.getItem("foctive_checker_tab"); if (t) tab = t; } catch (_) {}
+  showTab(tab);
   connect();
 })();
 </script>

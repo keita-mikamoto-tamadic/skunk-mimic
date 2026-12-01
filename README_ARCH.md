@@ -75,7 +75,7 @@ public:
 **新しい通信バス（例: RS485）を追加する場合:**
 1. `MotorDriver` を継承した新クラスを作成（例: `MoteusRs485Driver`）
 2. `device_control_manager/main.cpp` の `CreateDriver()` に分岐を追加
-3. `robot_config` の `transport` フィールドで選択
+3. `robot_config` の `device.transport` / `device.protocol` で選択
 
 #### Python バックエンド（MuJoCo 等）で差し替える場合
 
@@ -112,7 +112,7 @@ public:
 };
 ```
 
-`robot_config` の `controller` フィールドで選択されます（デフォルト: `"angle_pid"`）。
+`robot_config` の `controller.name` で選択されます（デフォルト: `"angle_pid"`）。
 
 **Python で制御アルゴリズムを差し替える場合:**
 `stabilizer` ノードごと差し替えます。

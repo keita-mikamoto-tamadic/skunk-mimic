@@ -4,10 +4,11 @@
 #include "dora-node-api.h"
 #include <arrow/api.h>
 #include <arrow/c/bridge.h>
-#include <vector>
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 // dora ノード用 Arrow データ送受信ヘルパー関数群
 //
@@ -199,4 +200,23 @@ template<typename T>
 T ReceiveValue(const std::shared_ptr<arrow::UInt8Array>& arr)
 {
     return static_cast<T>(arr->Value(0));
+}
+
+// 文字列 (UTF-8) を UInt8Array として送信
+inline void SendText(DoraNode& node, const char* output_id, const std::string& text)
+{
+    arrow::UInt8Builder builder;
+    ARROW_UNUSED(builder.AppendValues(
+        reinterpret_cast<const uint8_t*>(text.data()), static_cast<int64_t>(text.size())));
+    std::shared_ptr<arrow::Array> array;
+    ARROW_UNUSED(builder.Finish(&array));
+
+    struct ArrowArray c_array;
+    struct ArrowSchema c_schema;
+    if (!arrow::ExportArray(*array, &c_array, &c_schema).ok()) return;
+
+    send_arrow_output(
+        node.send_output, rust::String(output_id),
+        reinterpret_cast<uint8_t*>(&c_array),
+        reinterpret_cast<uint8_t*>(&c_schema));
 }

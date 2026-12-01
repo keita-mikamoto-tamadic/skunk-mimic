@@ -66,7 +66,7 @@ static_assert(sizeof(AxisGain) == 16, "AxisGain size mismatch vs axis_data.json"
 static_assert(offsetof(AxisGain, kp_scale) == 0, "AxisGain.kp_scale offset mismatch vs axis_data.json");
 static_assert(offsetof(AxisGain, kd_scale) == 8, "AxisGain.kd_scale offset mismatch vs axis_data.json");
 
-// foctive_web_gui → device_control_manager: 設定モード要求(cmd で分岐)
+// 上位ノード (flywheel_sysid など) → device_control_manager: 設定モード要求(cmd で分岐)
 struct SettingsRequest {
     uint8_t device_id;  // 対象デバイス
     uint8_t cmd;  // SettingsCmd (104=個別読出, 103=個別設定, 102=全読出, ...)
@@ -79,7 +79,7 @@ static_assert(offsetof(SettingsRequest, cmd) == 1, "SettingsRequest.cmd offset m
 static_assert(offsetof(SettingsRequest, param_index) == 2, "SettingsRequest.param_index offset mismatch vs axis_data.json");
 static_assert(offsetof(SettingsRequest, value) == 4, "SettingsRequest.value offset mismatch vs axis_data.json");
 
-// device_control_manager → foctive_web_gui: 設定モード結果(scalar)
+// device_control_manager → 上位ノード: 設定モード結果(scalar)
 struct SettingsResult {
     uint8_t cmd;  // 実行した SettingsCmd
     uint8_t param_index;  // ParamIndex
@@ -94,7 +94,7 @@ static_assert(offsetof(SettingsResult, ok) == 2, "SettingsResult.ok offset misma
 static_assert(offsetof(SettingsResult, value) == 4, "SettingsResult.value offset mismatch vs axis_data.json");
 static_assert(offsetof(SettingsResult, old_value) == 8, "SettingsResult.old_value offset mismatch vs axis_data.json");
 
-// device_control_manager → foctive_web_gui: cmd=102/101 全読み出し結果(47 scalar + LUT, 生ビット)。index は wire param_index(ParamIndex と一致)。LUT(elec_angle_ofs, index 8)は構造体上は末尾だが wire index は 8
+// device_control_manager → 上位ノード (foctive_checker も同じ並びで返す): cmd=102/101 全読み出し結果(47 scalar + LUT, 生ビット)。index は wire param_index(ParamIndex と一致)。LUT(elec_angle_ofs, index 8)は構造体上は末尾だが wire index は 8
 struct ParamScalars {
     uint32_t motor_id;
     uint32_t device_id;
@@ -367,7 +367,7 @@ inline constexpr Desc kDesc[kCount] = {
 };
 }  // namespace param_scalars
 
-// foctive_web_gui → device_control_manager: FOCTIVE RAM キャプチャ (電流ステップ応答) 要求。DCM が開始→全点読み出し→Idle (サーボ OFF) まで一括で行う
+// 上位ノード → device_control_manager: FOCTIVE RAM キャプチャ (電流ステップ応答) 要求。DCM が開始→全点読み出し→Idle (サーボ OFF) まで一括で行う
 struct CaptureRequest {
     uint8_t device_id;  // 対象デバイス
     uint8_t channel;  // 記録する実測電流 0 = cur_d, 1 = cur_q
@@ -382,7 +382,7 @@ static_assert(offsetof(CaptureRequest, num_samples) == 4, "CaptureRequest.num_sa
 static_assert(offsetof(CaptureRequest, cur_d) == 8, "CaptureRequest.cur_d offset mismatch vs axis_data.json");
 static_assert(offsetof(CaptureRequest, cur_q) == 12, "CaptureRequest.cur_q offset mismatch vs axis_data.json");
 
-// device_control_manager → foctive_web_gui: RAM キャプチャ結果。ok=0 でも記録できた分は count に入る
+// device_control_manager → 上位ノード: RAM キャプチャ結果。ok=0 でも記録できた分は count に入る
 struct CaptureResult {
     uint8_t ok;  // 1=全点取得, 0=失敗/タイムアウト/非対応
     uint8_t channel;  // 要求の channel をそのまま返す

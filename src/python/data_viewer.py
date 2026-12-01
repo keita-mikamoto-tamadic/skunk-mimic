@@ -14,11 +14,13 @@ state_status の最新値を持ち、端末に 10fps で描き直す。web_monit
       (dataflow_mimic.yaml は設定済み)。`dora` CLI が要る。
 
 使い方 (robot 上):
-  cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
+  cd src/python && python3 data_viewer.py
   (uv 不要: stdlib + lib/*_format.py だけ)
 
+軸名と CAN ID は、robot_control_manager が配る robot_info (robot_config の JSON) を読んで出す
+(ROBOT_CONFIG の指定は要らない)。RCM のいない dataflow では番号 (#0, #1, ...) で出す。
+
 環境変数:
-  ROBOT_CONFIG    軸名/CAN ID 表示用 (任意、相対パスはリポジトリルート基準)
   DORA_DATAFLOW   固定したい dataflow 名/UUID (既定: 実行中を自動発見)
   DORA_BIN        dora 実行ファイル (既定: PATH か ~/dora/target/release/dora)
 """
@@ -39,6 +41,7 @@ from lib.sensor_data_format import (  # noqa: E402
     IMU_DATA_SIZE, LATENCY_DATA_SIZE, ESTIMATED_STATE_SIZE,
     unpack_imu_data, unpack_latency_data, unpack_estimated_state,
 )
+from lib import robot_info  # noqa: E402
 from lib.enum_def import State  # noqa: E402
 
 RENDER_HZ = 30
@@ -48,7 +51,10 @@ TOPICS = {
     "latency": "device_control_manager/latency",
     "state_status": "robot_control_manager/state_status",
     "estimated_state": "stabilizer/estimated_state",   # EKF (READY 以降に更新)
+    "robot_info": "robot_control_manager/robot_info",  # 設定 (軸名と CAN ID の表示用。1 秒ごと)
 }
+# echo が終わってから繋ぎ直すまでの待ち [s]。robot_info は RCM のいない dataflow には無いので長めに
+RETRY_S = {"robot_info": 3.0}
 # moteus Mode (moteus_protocol.h) の主なもの
 MOTEUS_MODE = {0: "Stopped", 1: "Fault", 10: "Position", 11: "PosTimeout",
                12: "ZeroVel", 15: "Brake"}
@@ -65,20 +71,22 @@ def find_dora():
 DORA = find_dora()
 
 
-def load_axis_meta():
-    """[(name, device_id), ...]。config が無ければ空。"""
-    path = os.environ.get("ROBOT_CONFIG", "")
-    if not path:
-        return "(no config)", []
-    if not os.path.isabs(path):
-        path = os.path.join(PROJECT_ROOT, path)
-    try:
-        from lib import robot_config
-        cfg = robot_config.load_from_file(path)
-        return cfg.robot_name, [(ax.name, ax.device_id) for ax in cfg.axes]
-    except Exception as e:  # 表示用なので落とさない
-        print(f"data_viewer: config 読み込み失敗 (無視): {e}", file=sys.stderr)
-        return "(config error)", []
+_meta_cache = (None, "(robot_info なし)", [])   # (元の生バイト, robot_name, [(name, device_id), ...])
+
+
+def axis_meta_of(raw):
+    """robot_info の生バイト → (robot_name, [(name, device_id), ...])。まだ届いていなければ空。"""
+    global _meta_cache
+    if not raw:
+        return _meta_cache[1], _meta_cache[2]
+    if raw != _meta_cache[0]:
+        try:
+            info = robot_info.decode(raw)
+            _meta_cache = (raw, info["robot_name"],
+                           [(ax["name"], ax["device"]["device_id"]) for ax in info["axes"]])
+        except (ValueError, KeyError, TypeError):   # 表示用なので落とさない
+            _meta_cache = (raw, "(robot_info を読めない)", [])
+    return _meta_cache[1], _meta_cache[2]
 
 
 def discover_dataflow():
@@ -148,7 +156,7 @@ def echo_thread(key, topic):
                     LATEST.put(key, bytes(data))
         finally:
             proc.terminate()
-        time.sleep(0.5)
+        time.sleep(RETRY_S.get(key, 0.5))
 
 
 def fmt_state(raw):
@@ -160,8 +168,9 @@ def fmt_state(raw):
         return f"?{raw[0]}"
 
 
-def render(robot_name, axis_meta):
+def render():
     raw, t_last = LATEST.snapshot()
+    robot_name, axis_meta = axis_meta_of(raw.get("robot_info"))
     now = time.monotonic()
     lines = []
     A = lines.append
@@ -227,12 +236,11 @@ def render(robot_name, axis_meta):
 
 
 def main():
-    robot_name, axis_meta = load_axis_meta()
     for key, topic in TOPICS.items():
         threading.Thread(target=echo_thread, args=(key, topic), daemon=True).start()
     try:
         while True:
-            render(robot_name, axis_meta)
+            render()
             time.sleep(1.0 / RENDER_HZ)
     except KeyboardInterrupt:
         STOP.set()

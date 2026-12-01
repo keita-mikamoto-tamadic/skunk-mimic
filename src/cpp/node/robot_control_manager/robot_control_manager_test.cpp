@@ -1140,6 +1140,61 @@ bool CheckFaultEvaluator() {
   return ok;
 }
 
+// robot_config を読んだ結果 (RobotConfig の全フィールド) を文字にする。
+// robot_config の JSON の形やパーサを変えたときに「読んだ結果は変わっていない」を記録と突き合わせて
+// 確かめるためのもの。フィールドを足したらここにも足す (記録は --update で取り直す)。
+std::vector<std::string> DumpConfig(const RobotConfig& c) {
+  std::vector<std::string> out;
+  auto join = [](const std::vector<std::string>& v) {
+    std::string s;
+    for (size_t i = 0; i < v.size(); ++i) s += (i ? "," : "") + v[i];
+    return s;
+  };
+  out.push_back("robot_name=" + c.robot_name);
+  out.push_back("transport=" + c.transport);
+  out.push_back("protocol=" + c.protocol);
+  out.push_back("comm_ch=" + join(c.comm_ch));
+  out.push_back("interpolation_time=" + Num(c.interpolation_time));
+  out.push_back("rcm_motor_state=" +
+                (c.rcm_motor_state ? std::to_string(static_cast<int>(*c.rcm_motor_state))
+                                   : std::string("none")));
+  out.push_back("run_command_timeout=" + Num(c.run_command_timeout));
+  out.push_back("controller=" + c.controller);
+  out.push_back("model_mjcf=" + c.model_mjcf);
+  out.push_back("model_urdf=" + c.model_urdf);
+  out.push_back("grav_scale=" + Num(c.grav_scale));
+  for (const auto& b : c.keepout_boxes) {
+    out.push_back("keepout_box name=" + b.name +
+                  " center=" + join({Num(b.center[0]), Num(b.center[1]), Num(b.center[2])}) +
+                  " size=" + join({Num(b.size[0]), Num(b.size[1]), Num(b.size[2])}));
+  }
+  out.push_back("imu_mount_rpy_deg=" + join({Num(c.imu_mount_rpy_deg[0]), Num(c.imu_mount_rpy_deg[1]),
+                                             Num(c.imu_mount_rpy_deg[2])}));
+  out.push_back("axes=" + std::to_string(c.axes.size()));
+  for (const auto& a : c.axes) {
+    out.push_back("axis name=" + a.name +
+                  " device_id=" + std::to_string(a.device_id) +
+                  " comm_ch=" + std::to_string(a.comm_ch) +
+                  " motdir=" + std::to_string(a.motdir));
+    out.push_back("  initial_position=" + Num(a.initial_position) +
+                  " mech_lim_max=" + Num(a.mech_lim_max) +
+                  " mech_lim_min=" + Num(a.mech_lim_min) +
+                  " reset_at_max=" + std::to_string(a.reset_at_max ? 1 : 0));
+    out.push_back("  velocity_limit=" + Num(a.velocity_limit) +
+                  " accel_limit=" + Num(a.accel_limit) +
+                  " torque_limit=" + Num(a.torque_limit) +
+                  " kp_scale=" + Num(a.kp_scale) +
+                  " kd_scale=" + Num(a.kd_scale));
+    out.push_back(a.ready_hold
+                      ? "  ready_hold motor_state=" +
+                            std::to_string(static_cast<int>(a.ready_hold->motor_state)) +
+                            " kp_scale=" + Num(a.ready_hold->kp_scale) +
+                            " kd_scale=" + Num(a.ready_hold->kd_scale)
+                      : std::string("  ready_hold none"));
+  }
+  return out;
+}
+
 std::filesystem::path RepoRoot() { return RCM_TEST_REPO_ROOT; }
 
 std::filesystem::path GoldenPath(const std::string& name) {
@@ -1200,6 +1255,14 @@ int main(int argc, char** argv) {
   const bool update = (argc > 1 && std::string(argv[1]) == "--update");
 
   bool ok = CheckFaultEvaluator();
+
+  // robot_config を読んだ結果そのもの (全ロボット)
+  for (const std::string name : {"mimic_v2_5", "mimic_v2", "rsarm_v0", "fly_wheel"}) {
+    const auto lines = DumpConfig(robot_config::LoadFromFile(
+        (RepoRoot() / "robot_config" / (name + ".json")).string()));
+    ok = (update ? WriteGolden(name + ".config", lines) : CompareGolden(name + ".config", lines)) && ok;
+  }
+
   for (const std::string name : {"mimic_v2_5", "mimic_v2"}) {
     const auto config = robot_config::LoadFromFile(
         (RepoRoot() / "robot_config" / (name + ".json")).string());

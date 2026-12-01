@@ -1,0 +1,17 @@
+robot_name=fly_wheel
+transport=socketcan
+protocol=foctive
+comm_ch=can0
+interpolation_time=3
+rcm_motor_state=none
+run_command_timeout=0
+controller=angle_pid
+model_mjcf=
+model_urdf=
+grav_scale=0
+imu_mount_rpy_deg=0,0,0
+axes=1
+axis name=wheel device_id=2 comm_ch=0 motdir=1
+  initial_position=0 mech_lim_max=0 mech_lim_min=0 reset_at_max=0
+  velocity_limit=18 accel_limit=50 torque_limit=2 kp_scale=1 kd_scale=1
+  ready_hold none

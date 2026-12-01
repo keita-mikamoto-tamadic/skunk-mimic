@@ -454,7 +454,7 @@ class MjcfBuilder:
                 gainprm, biasprm = [1, 0, 0], [0, 0, 0]
             else:
                 sys.exit(f"error: axis '{name}': unknown initial_mode '{mode}'")
-            tl = float(ax["torque_limit"])
+            tl = float(ax["lifecycle"]["torque_limit"])
             ET.SubElement(act, "general", {
                 "joint": axis_joint[name], "name": name,
                 "gaintype": "fixed", "biastype": "affine",
@@ -470,7 +470,7 @@ class MjcfBuilder:
     def initial_qpos_hinges(self) -> list[float]:
         if self.rc is None:
             return [0.0] * len(self.joint_order())
-        init = {ax["name"]: float(ax["initial_position"]) for ax in self.rc["axes"]}
+        init = {ax["name"]: float(ax["lifecycle"]["initial_position"]) for ax in self.rc["axes"]}
         out = []
         for b in self.joint_order():
             ax = b.get("axis")

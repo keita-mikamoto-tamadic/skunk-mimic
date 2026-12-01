@@ -258,16 +258,3 @@ def serve(handler, port, name="gui", retry_ports=0):
 def repo_path(path):
     """リポジトリルート相対のパスを絶対パスにする (絶対パスはそのまま)。"""
     return path if os.path.isabs(path) else os.path.join(REPO_ROOT, path)
-
-
-def load_robot_config(default=None):
-    """ROBOT_CONFIG (無ければ default) の robot_config を読む。相対パスはリポジトリルート基準。
-
-    どちらも無ければ None。読めないときは例外 (呼び出し側で扱う)。
-    """
-    from .. import robot_config
-
-    path = os.environ.get("ROBOT_CONFIG") or default
-    if not path:
-        return None
-    return robot_config.load_from_file(repo_path(path))

@@ -94,7 +94,7 @@ class BalanceModel:
             if j < 0:
                 sys.exit(f"error: joint '{n}' not in the model (converter names joints after robot_config axes)")
             self.qadr[n] = m.jnt_qposadr[j]
-        init = {a["name"]: float(a["initial_position"]) for a in rc["axes"]}
+        init = {a["name"]: float(a["lifecycle"]["initial_position"]) for a in rc["axes"]}
         self.hip0, self.knee0 = init["hip_pitch_r"], init["knee_r"]
         self.ipos0 = m.body_ipos.copy()
 

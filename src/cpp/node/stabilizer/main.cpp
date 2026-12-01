@@ -13,13 +13,14 @@
 #include "../../lib/enum_def.hpp"
 #include "../../lib/robot_config.hpp"
 #include "../../lib/dora_helpers.hpp"
+#include "../../lib/robot_info.hpp"
 #include "controller.hpp"
 #include "angle_pid_controller.hpp"
 #include "lqr_controller.hpp"
 #include "body_state_ekf.hpp"
 
-// config パスは環境変数 ROBOT_CONFIG で指定(未指定なら mimic_v2.json)。
-// 相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
+// 設定は robot_control_manager が配る robot_info で受け取る (ROBOT_CONFIG は読まない)。
+// 入力 robot_info (kRobotInfo、lib/robot_info.hpp) を yaml で繋ぐこと。
 
 // 入出力ID
 constexpr const char* kInputMotorStatus  = "motor_status";
@@ -47,7 +48,9 @@ int main() {
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
 
-    auto config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
+    const auto received = ReceiveRobotConfig(node, "stabilizer");
+    if (!received.config) return received.exit_code;
+    const RobotConfig& config = *received.config;
     const size_t axis_count = config.axes.size();
     std::cout << config.robot_name
               << " (" << axis_count << " axes)" << std::endl;

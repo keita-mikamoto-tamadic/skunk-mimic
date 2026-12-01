@@ -1,5 +1,5 @@
 DORA="$HOME/dora/target/release/dora"
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # このスクリプトは scripts/ にある
 # 全ノード robot ローカルで動かす (分散構成は廃止)。dora の既定 zenoh 設定で足りるので
 # ZENOH_CONFIG は付けない。シェルに残っていると ctrl_avg (RCM 往復) が約 2 倍
 # (595→1090us)、GUI の受信 CPU も約 2 倍になる (実測) ので明示的に外す。
@@ -23,7 +23,7 @@ pkill -f "dora (coordinator|daemon)"; sleep 1
 # 前回セッションの残骸をここで掃除してから起動する。
 pkill -f "$REPO_DIR/src/cpp/node/.*/build/" 2>/dev/null
 # Python ノード (run_node.bash 経由の spawn / 手動起動の dynamic) も同様に残る。
-pkill -f "robot_web_gui/robot_web_gui.py|web_controller/web_controller.py|foctive_web_gui/foctive_web_gui.py" 2>/dev/null
+pkill -f "robot_web_gui/robot_web_gui.py" 2>/dev/null
 sleep 1
 $DORA coordinator --interface 0.0.0.0 &
 sleep 2

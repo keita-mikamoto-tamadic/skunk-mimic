@@ -12,16 +12,15 @@
 #   2) robot: bash scripts/keep_serial_open.bash        (別ターミナル、IMU)
 #   3) robot: bash scripts/dora_rt_damon.bash           (別ターミナル)
 #   4) robot: dora start dora_dataflow/dataflow_mimic.yaml
-#   5) robot: cd src/python && \
-#             ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
+#   5) robot: cd src/python && uv run robot_web_gui/robot_web_gui.py
 #             (dynamic ノードが attach するまで dataflow は開始バリアで待つ)
 #   6) PC のブラウザで http://<robot-ip>:8766/
 #   robot 側の生データ表示 (任意、dataflow 非依存の pull 型なので起動手順に影響しない):
-#             cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
-#   表示側:   DORA_COORDINATOR_ADDR=<robot-ip> ROBOT_CONFIG=robot_config/mimic_v2_5.json \
-#             python3 tools/gui/web_monitor.py
+#             cd src/python && python3 data_viewer.py
+#   表示側:   DORA_COORDINATOR_ADDR=<robot-ip> python3 tools/gui/web_monitor.py
 #
-# 単軸テスト/ゼロ点直接操作は dataflow_mimic_web_control.yaml (state machine バイパス) を使う。
+# robot_config を読むのは robot_control_manager だけ (下の ROBOT_CONFIG の 1 か所)。他のノードと
+# 上の表示ツールは、RCM が配る robot_info で設定を受け取る。
 #
 # topic inspection (web_monitor の dora topic echo) 用に true を維持。
 _unstable_debug:
@@ -34,6 +33,8 @@ nodes:
     env:
       ROBOT_CONFIG: robot_config/mimic_v2_5.json
     inputs:
+      # robot_info (設定の JSON) を出し直すタイマー。他のノードは最初の 1 通を受け取ってから動く
+      robot_info_tick: dora/timer/millis/1000
       # 注: watchdog 入力 (30ms タイマー。v2 時代の dataflow では繋いでいた) は繋がない。
       # motor_status 途絶時は moteus 自身の watchdog (100ms, kPositionTimeout)
       # がモータを止めるので RCM 側の検出は冗長で、配送ジッタでの誤発動
@@ -45,15 +46,15 @@ nodes:
       motor_status: device_control_manager/motor_status
       run_command: stabilizer/run_command
     outputs:
+      - robot_info   # robot_config の JSON (既定値を埋めたもの)。ROBOT_CONFIG を読むのはこのノードだけ
       - motor_commands
       - state_status
       - rcm_status   # RcmStatus: READY 進捗・拒否理由・停止理由 (state_status の詳細版)
 
   - id: stabilizer
     path: ../src/cpp/node/stabilizer/build/stabilizer
-    env:
-      ROBOT_CONFIG: robot_config/mimic_v2_5.json
     inputs:
+      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       motor_status: device_control_manager/motor_status
       imu_data: device_control_manager/imu_data
       state_status: robot_control_manager/state_status
@@ -69,9 +70,8 @@ nodes:
     # CAN 制御ループを CPU1 に隔離 (dora が pre_exec で全スレッドに適用)。
     # SCHED_FIFO は DCM 自身がメインスレッドにだけ付ける (init 後)。
     cpu_affinity: [1]
-    env:
-      ROBOT_CONFIG: robot_config/mimic_v2_5.json
     inputs:
+      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick: dora/timer/millis/3
       motor_commands: robot_control_manager/motor_commands
       raw_imu: imu_node/raw_imu
@@ -82,9 +82,8 @@ nodes:
 
   - id: imu_node
     path: ../src/cpp/node/imu_node/build/imu_node
-    env:
-      ROBOT_CONFIG: robot_config/mimic_v2_5.json   # Step 4 (取り付け回転) で使用
     inputs:
+      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick: dora/timer/millis/3
     outputs:
       - raw_imu
@@ -101,11 +100,11 @@ nodes:
   # 有効/無効を必ず揃えること。
   #
   # ブラウザ版 (http://<robot-ip>:8766/)。今は無効。
-  # 起動: cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json \
-  #         uv run robot_web_gui/robot_web_gui.py
+  # 起動: cd src/python && uv run robot_web_gui/robot_web_gui.py
   # - id: robot_web_gui
   #   path: dynamic
   #   inputs:
+  #     robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
   #     tick: dora/timer/millis/50          # コマンドキュー drain + RUN リトライ用
   #     state_status: robot_control_manager/state_status
   #     imu_data:                            # 角度/角速度の数値表示用 (333Hz、最新値のみ要)
@@ -123,7 +122,7 @@ nodes:
   # (上が上げる。stabilizer の posture IK が倒立点を変えずに hip/knee を動かす)。
   # 割り当てと実測根拠は scripts/dualsense_monitor/README.md。
   # 状態/IMU の表示は持たないので、見たいときは別途 pull 型のビューアを使う:
-  #   robot: cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
+  #   robot: cd src/python && python3 data_viewer.py
   #   PC:    DORA_COORDINATOR_ADDR=<robot-ip> python3 tools/gui/web_monitor.py
   - id: dualsense_input
     path: dynamic

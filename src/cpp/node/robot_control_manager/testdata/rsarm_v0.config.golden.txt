@@ -1,0 +1,30 @@
+robot_name=rsarm_v0
+transport=socketcan
+protocol=foctive
+comm_ch=can0
+interpolation_time=3
+rcm_motor_state=11
+run_command_timeout=0.10000000000000001
+controller=angle_pid
+model_mjcf=
+model_urdf=robot_file/rsarm_v0/rsarm.urdf
+grav_scale=0.80000000000000004
+keepout_box name=table_post center=0,0.083000000000000004,-0.13300000000000001 size=0.059999999999999998,0.029999999999999999,0.32000000000000001
+imu_mount_rpy_deg=0,0,0
+axes=4
+axis name=shoulder_pitch device_id=1 comm_ch=0 motdir=1
+  initial_position=-0.050999999999999997 mech_lim_max=1.7453289999999999 mech_lim_min=-2.3561939999999999 reset_at_max=0
+  velocity_limit=20 accel_limit=500 torque_limit=5 kp_scale=0.80000000000000004 kd_scale=0.80000000000000004
+  ready_hold none
+axis name=shoulder_roll device_id=2 comm_ch=0 motdir=1
+  initial_position=0 mech_lim_max=0.34906599999999999 mech_lim_min=-1.919862 reset_at_max=0
+  velocity_limit=20 accel_limit=500 torque_limit=5 kp_scale=0.80000000000000004 kd_scale=0.80000000000000004
+  ready_hold none
+axis name=shoulder_yaw device_id=3 comm_ch=0 motdir=1
+  initial_position=0 mech_lim_max=2.70526 mech_lim_min=-2.70526 reset_at_max=0
+  velocity_limit=20 accel_limit=500 torque_limit=5 kp_scale=1.3 kd_scale=0.80000000000000004
+  ready_hold none
+axis name=elbow_pitch device_id=4 comm_ch=0 motdir=1
+  initial_position=-1.1819999999999999 mech_lim_max=0.61086499999999999 mech_lim_min=-2.5307270000000002 reset_at_max=0
+  velocity_limit=20 accel_limit=500 torque_limit=5 kp_scale=1.3 kd_scale=0.80000000000000004
+  ready_hold none

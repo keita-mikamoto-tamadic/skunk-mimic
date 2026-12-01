@@ -30,7 +30,7 @@ JPEG にし、demo_NNN.npz と同じ時刻軸で demo_NNN_image.npz に保存す
 カメラ画像の表示 (image 入力を配線した dataflow のみ): ページの右側に、保存と同じ大きさ・品質の画像を
 GET /camera (MJPEG) で流す。箱の推定位置を重ねる (表示だけ。保存する画像には描かない):
 緑の丸 + 線 = 検出中 (線は yaw の向き)、赤の丸 = ロスト中 (最後に検出できた位置)。
-印を出すには ROBOT_CONFIG の realsense.extrinsic (カメラの外部パラメータ) が要る。
+印を出すには robot_config の perception.realsense.extrinsic (カメラの外部パラメータ) が要る。
 ページを開いている間だけ変換する (誰も見ておらず記録中でもなければ、画像には触らない)。
 
 環境変数:
@@ -41,7 +41,7 @@ GET /camera (MJPEG) で流す。箱の推定位置を重ねる (表示だけ。�
   RSARM_DEMO_IMAGE_SIZE    保存する画像の大きさ (既定 640x360)
   RSARM_DEMO_IMAGE_JPEG    JPEG 品質 1〜100 (既定 85)
   RSARM_DEMO_IMAGE_MAX_MB  1 デモあたりの画像の上限 [MB] (既定 100。0 で画像を保存しない)
-  ROBOT_CONFIG     joint_names の取得元 (既定 robot_config/rsarm_v0.json)
+  (軸の名前とカメラの外部パラメータの場所は、robot_control_manager が配る robot_info から取る)
   FOCTIVE_ROBOT_GUI_PORT  緊急サーボ OFF (Esc / ボタン) の送り先 = foctive_robot_gui のポート (既定 8790)
 """
 
@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, unpack_axis_ref  # 自動生成
 from lib.command_data_format import DriveCommand, pack_drive_command  # 自動生成
 from lib.il import demo as demo_io
+from lib import robot_info
 from lib.image_msg import decode_image, intrinsics_of
 from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
 from lib.webgui import GuiHandler, serve
@@ -83,11 +84,10 @@ images = None                  # ImageRecorder (main で作る。HTTP スレッ�
 ROBOT_GUI_PORT = os.environ.get("FOCTIVE_ROBOT_GUI_PORT", "8790")
 
 
-def load_extrinsic():
-    """カメラの外部パラメータ (R_base_cam, t_base_cam)。設定が無い・未キャリブなら None。"""
+def load_extrinsic(info):
+    """カメラの外部パラメータ (R_base_cam, t_base_cam)。info = robot_info。設定が無い・未キャリブなら None。"""
     try:
-        cfg = json.loads((REPO / os.environ.get("ROBOT_CONFIG", "robot_config/rsarm_v0.json")).read_text())
-        data = json.loads((REPO / cfg["realsense"]["extrinsic"]).read_text())
+        data = json.loads((REPO / info["perception"]["realsense"]["extrinsic"]).read_text())
         return np.array(data["R_base_cam"]), np.array(data["t_base_cam"])
     except (OSError, KeyError, ValueError):
         return None
@@ -143,7 +143,7 @@ class ImageRecorder:
         self.clients = 0       # 見ているブラウザの数。0 なら表示用の変換をしない
         self.last_rx = -1e9    # 最後に画像を受けた時刻 (ページがカメラ欄を出すかどうかに使う)
         self.box = None        # 最新の箱位置 (x, y, z, yaw, valid)。一度も検出できていなければ None
-        self.extrinsic = load_extrinsic()
+        self.extrinsic = None  # カメラの外部パラメータ (main が robot_info を受け取ってから入れる)
         self._view_cond = threading.Condition()
         self._view = (0, b"")  # (通し番号, 表示用 JPEG)
         self.working = True    # False = cv2 が無く、記録も表示もできない
@@ -320,10 +320,14 @@ def main():
                  retry_ports=9)
     node = Node("rsarm_web_input")
 
-    run_dir = demo_io.demo_root() / f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    cfg_path = REPO / os.environ.get("ROBOT_CONFIG", "robot_config/rsarm_v0.json")
-    joint_names = [a["name"] for a in json.loads(cfg_path.read_text())["axes"]]
+    info = robot_info.wait(node, "rsarm_web_input")   # 設定は RCM から。届くまで待つ
+    if info is None:
+        return
+    images.extrinsic = load_extrinsic(info)
+    joint_names = robot_info.axis_names(info)
     n_axes = len(joint_names)
+
+    run_dir = demo_io.demo_root() / f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
     print(f"[rsarm_web_input] GUI: http://localhost:{port}/ "
           "(矢印 = ±x/±y, W/S = ±z。ページにフォーカス)")

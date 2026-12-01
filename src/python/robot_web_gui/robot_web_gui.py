@@ -2,7 +2,7 @@
 
 状態コマンドを送るブラウザ GUI。HTTP で受けた操作を state_command (1 byte)
 として robot_control_manager (RCM) に送り、state_status で現在状態を表示する。
-motor_commands を直接送る web_controller と違い、必ず RCM の状態機械を経由する。
+必ず RCM の状態機械を経由する (motor_commands は送らない)。
 
   ブラウザ(PC) ──POST /cmd──▶ robot_web_gui (robot) ──state_command──▶ RCM
                                      ▲───────────── state_status ──────┘
@@ -16,9 +16,12 @@ RUN ゲート (READY 補間完了まで RUN 不可):
   経過測定する。RUN は受理されるまで毎 tick 再送 (RCM は未完了 RUN を
   ログのみで黙って拒否するため)。
 
+設定 (ロボット名と interpolation_time) は RCM が配る robot_info で受け取る。届くまでの間 (起動直後の
+1 秒ほど) も HTTP は動いていて、/status は 503 を返し、/cmd は通す (RUN だけは READY の所要時間が
+分からないので断る。サーボ OFF などは通る)。
+
 環境変数:
-  ROBOT_WEB_GUI_PORT   HTTP ポート (既定 8766。8765=web_monitor, 8770=web_controller)
-  ROBOT_CONFIG         robot_config JSON (相対パスはリポジトリルート基準)
+  ROBOT_WEB_GUI_PORT   HTTP ポート (既定 8766。8765=web_monitor)
 """
 
 import os
@@ -33,7 +36,8 @@ from dora import Node
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.enum_def import State, StateCommand  # noqa: E402
 from lib.sensor_data_format import unpack_imu_data  # noqa: E402
-from lib.webgui import GuiHandler, load_robot_config, serve  # noqa: E402
+from lib import robot_info  # noqa: E402
+from lib.webgui import GuiHandler, serve  # noqa: E402
 
 PORT = int(os.environ.get("ROBOT_WEB_GUI_PORT", "8766"))
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -56,18 +60,10 @@ CMD_NAMES = {
 }
 
 
-def _load_config():
-    # ROBOT_CONFIG が無い・読めないときは名前と補間時間を既定値で動かす (操作はできる)
-    try:
-        return load_robot_config()
-    except (OSError, KeyError, ValueError) as e:   # json.JSONDecodeError は ValueError
-        print(f"[robot_web_gui] ROBOT_CONFIG 読込失敗: {e}")
-    return None
-
-
-CFG = _load_config()
-ROBOT_NAME = CFG.robot_name if CFG else "(no config)"
-INTERP_TIME = CFG.interpolation_time if CFG else 3.0
+# 設定 (RCM の robot_info)。届くまでは None (main のループが埋める)
+ROBOT_NAME = None
+INTERP_TIME = None   # lifecycle.interpolation_time [s]
+NO_CONFIG = "設定 (robot_info) をまだ受け取っていない (robot_control_manager の起動待ち)"
 
 
 class GuiState:
@@ -106,6 +102,8 @@ class GuiState:
     def ready_progress_locked(self) -> float:
         if self.state != State.READY or self.ready_start is None:
             return 1.0 if self.state == State.RUN else 0.0
+        if INTERP_TIME is None:
+            return 0.0   # READY の所要時間がまだ分からない (robot_info 待ち) → 未完了として扱う
         return min(1.0, (time.monotonic() - self.ready_start)
                    / (INTERP_TIME + READY_MARGIN_S))
 
@@ -178,6 +176,8 @@ class Handler(GuiHandler):
 
     def get(self, path):
         if path == "/status":
+            if INTERP_TIME is None:
+                return 503, {"ok": False, "error": NO_CONFIG}
             return GUI.snapshot()
         return None
 
@@ -193,9 +193,10 @@ def send_cmd(node, cmd: StateCommand):
 
 
 def main():
+    global ROBOT_NAME, INTERP_TIME
     serve(Handler, PORT, "robot_web_gui")
     node = Node("robot_web_gui")
-    print(f"[robot_web_gui] ready: {ROBOT_NAME} (interp {INTERP_TIME}s)")
+    print("[robot_web_gui] started (robot_info 待ち)", flush=True)
     # `for event in node` (無期限 recv) ではなく timeout 付きで回す:
     # daemon が先に落ちる等でイベントが二度と来なくなっても 0.5s ごとに
     # Python に制御が戻り、Ctrl-C (KeyboardInterrupt) が効く。
@@ -205,7 +206,13 @@ def main():
             continue
         if event["type"] != "INPUT":
             continue
-        if event["id"] == "state_status":
+        if event["id"] == robot_info.INPUT_ID:
+            if INTERP_TIME is None:   # 最初の 1 通だけ使う (設定は起動中に変わらない)
+                info = robot_info.decode(event["value"])
+                ROBOT_NAME = info["robot_name"]
+                INTERP_TIME = float(info["lifecycle"]["interpolation_time"])
+                print(f"[robot_web_gui] ready: {ROBOT_NAME} (interp {INTERP_TIME}s)", flush=True)
+        elif event["id"] == "state_status":
             raw = event["value"].to_pylist()
             if raw:
                 GUI.update_state(raw[0])

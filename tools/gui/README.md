@@ -64,12 +64,12 @@ web_monitor.py ── AxisAct デコード(lib.data_format) ──HTTP/SSE(:8765
 export DORA_COORDINATOR_ADDR=10.42.0.235
 
 # 監視したい dataflow を起動済みにしておく (enable_debug_inspection: true 必須)
-#   例: robot 側で dora start dora_dataflow/dataflow_foctive_control.yaml
+#   例: robot 側で dora start dora_dataflow/dataflow_rsarm.yaml
 
 # モニタ起動 (PC でも robot でも可)
 cd tools/gui
-ROBOT_CONFIG=robot_config/foctive_motor_test.json python3 web_monitor.py
-#   ↑ ROBOT_CONFIG は軸名/CAN ID 表示用 (任意。未指定なら #0,#1,...)
+python3 web_monitor.py
+#   軸名/CAN ID は robot_control_manager が配る robot_info から取る (RCM のいない dataflow では #0,#1,...)
 
 # ブラウザ
 #   PC で動かしたなら http://localhost:8765/
@@ -87,4 +87,3 @@ ROBOT_CONFIG=robot_config/foctive_motor_test.json python3 web_monitor.py
 | `DORA_TOPIC` | `device_control_manager/motor_status` | 購読トピック |
 | `DORA_DATAFLOW` | (自動発見) | 固定したい時の dataflow 名/UUID |
 | `DORA_BIN` | PATH / `~/dora/target/release/dora` | dora 実行ファイル |
-| `ROBOT_CONFIG` | (なし) | 軸名/CAN ID 表示用 |

@@ -1,7 +1,7 @@
 """DualSense (PS5) で state_command を送る dora ノード。
 
-robot_web_gui と同じく RCM の状態機械を経由する (motor_commands を直接送る
-web_controller とは別物)。入力トピックは持たない (出力のみ)。
+robot_web_gui と同じく RCM の状態機械を経由する (motor_commands は送らない)。
+入力トピックは持たない (出力のみ)。
 
 state_command (ボタン、イベント駆動) に加えて drive_command (左スティック → 前後/旋回、
 右スティック上下 → 姿勢 (重心高さ) の変化レート) を約 50Hz で送り続ける。drive_command は

@@ -23,7 +23,7 @@ dualsense_input ──state_command──▶ robot_control_manager ──motor_c
 | `src/cpp/` | C++ ノード (RCM / DCM / stabilizer / imu_node)・共有ライブラリ・モータドライバ |
 | `src/python/` | Python ノード (mujoco_backend, dualsense_input, web GUI, SysID, …)。uv workspace |
 | `src/data_format/` | C++/Python 間バイナリ構造体の単一正本 (JSON → コード生成) |
-| `robot_config/` | ロボット定義 JSON (`ROBOT_CONFIG` 環境変数で選択) |
+| `robot_config/` | ロボット定義 JSON (持ち主ごとのセクションに区切る。形は `robot_config/README.md`)。読むのは `robot_control_manager` だけで (`ROBOT_CONFIG` で選択)、他のノードには `robot_info` で配る |
 | `dora_dataflow/` | dora dataflow YAML (`dora start dora_dataflow/<yaml>` で起動) |
 | `robot_file/` | ロボットアセットの正本 (ロボットごとに CSV・model.json・mesh/・XML が同居。`scripts/` に変換スクリプト)。docker_isaaclab コンテナにもマウントされる |
 | `docker_ws/` | Docker 環境 (docker_isaaclab = Isaac Lab 3.0 + dora) |
@@ -227,7 +227,7 @@ dora start dora_dataflow/dataflow_mimic.yaml
 cd src/python && uv run dualsense_input/dualsense_input.py
 ```
 
-ハードウェア無しで試すには robot_config の `"transport"` を `"dummy"` にする
+ハードウェア無しで試すには robot_config の `device.transport` を `"dummy"` にする
 (`DummyComm` が moteus 互換のダミーデータを返す)。
 
 ## dataflow 一覧
@@ -238,15 +238,14 @@ cd src/python && uv run dualsense_input/dualsense_input.py
 |---|---|
 | `dataflow_mimic.yaml` | **実機 mimic_v2_5 (現行メインフロー)** |
 | `dataflow_mimic_sim.yaml` | **上記の MuJoCo シミュレーション版** |
-| `dataflow_flywheel_sysid.yaml` | flywheel ホイール軸 SysID (FOCTIVE/can0、Isaac Lab 向け CSV 記録) |
-| `dataflow_foctive_control.yaml` / `dataflow_mimic_web_control.yaml` ほか | 単軸テスト・ゼロ点調整 (状態機械バイパス) |
+| `dataflow_flywheel_sysid.yaml` | flywheel ホイール軸 SysID (FOCTIVE/can0、Isaac Lab 向け CSV 記録)。**今は動かない** (RCM がいないので DCM が設定を受け取れない。YAML 先頭の注記) |
 
 ## モニタリング
 
 いずれも dora ノードではない pull 型 (dataflow の起動に影響せず、いつでも起動/終了できる):
 
 ```bash
-cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py   # ターミナル (robot 上)
+cd src/python && python3 data_viewer.py   # ターミナル (robot 上)。軸名は RCM の robot_info から取る
 python3 tools/gui/web_monitor.py    # ブラウザ http://<host>:8765/ (PC からは DORA_COORDINATOR_ADDR=<robot-ip>)
 ```
 

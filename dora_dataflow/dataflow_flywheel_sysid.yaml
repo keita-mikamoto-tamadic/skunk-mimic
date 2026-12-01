@@ -1,7 +1,12 @@
+# ★ この dataflow は今は動きません (2026-12)。
+#   device_control_manager は robot_control_manager が配る robot_info (設定) を受け取ってから CAN を開くが、
+#   この dataflow には robot_control_manager がいない。動かすには flywheel_sysid を RCM 経由
+#   (run_command) に移す必要がある (未着手)。下は移す前の構成の記録。
+#
 # flywheel (リアクションホイール倒立振子) ホイール軸 SysID 用 dataflow (FOCTIVE, can0)
 #
 # flywheel_sysid(励起生成+記録) → motor_commands → device_control_manager → can0
-#   dataflow_foctive_control.yaml と同じ RCM バイパス構成。FOCTIVE では RCM の STOP が
+#   RCM を通さず motor_commands を DCM に直接送る構成。FOCTIVE では RCM の STOP が
 #   OFF にマップされ状態機械の意味が薄く、READY の initial_position 補間は
 #   「現在位置(クランプ静止姿勢)から励起開始」と相反するため。
 #
@@ -9,7 +14,7 @@
 #   励起信号は docker_ws/docker_isaaclab/src/flywheel_sim/scripts/sysid_excite.py と
 #   同一 (±step + 対数チャープ、PD 前提 imp_kp=30 / imp_kd=0.2)。ノードは firmware に
 #   書き込まず、起動時に pread して前提ゲインと不一致なら中止する (設定は
-#   dataflow_foctive_control.yaml の foctive_web_gui で事前に行う)。
+#   dora の外の GUI で事前に行う: cd scripts && uv run foctive_checker_gui can0)。
 #   記録はシム側 sysid_record.py 互換 CSV (t,q1,dq1,cmd1 @1kHz) を
 #   sysid/flywheel/data/ に保存。フィットはホストで
 #   sysid/flywheel/scripts/sysid_fit.py (mujoco.sysid、isaaclab 不要)。

@@ -43,7 +43,7 @@
  * debug の目標は機械リミットにクランプ。RCM も run_command の位置を機械リミットに収める。
  *
  * 環境変数:
- *   ROBOT_CONFIG           robot_config JSON (既定 robot_config/rsarm_v0.json)。model_urdf 必須
+ *   (設定は robot_control_manager が配る robot_info で受け取る。controller.model_urdf 必須)
  *   RSARM_TCP_FRAME        目標フレーム名 (既定 "tcp")
  *   RSARM_MAX_VEL          TCP 速度スケール [m/s] (既定 0.25)
  *   (重力補償の倍率は環境変数ではなく robot_config の grav_scale が初期値、GUI から変更: ArmCommand SET_GRAV_SCALE)
@@ -71,6 +71,7 @@
 #include "dora-node-api.h"
 #include "../../lib/robot_config.hpp"
 #include "../../lib/dora_helpers.hpp"
+#include "../../lib/robot_info.hpp"
 #include "../../lib/frame_ik.hpp"
 #include "../../lib/axis_data_format.hpp"
 #include "../../lib/command_data_format.hpp"
@@ -195,8 +196,10 @@ bool IsOne(const std::shared_ptr<arrow::UInt8Array>& arr) {
 int main() {
   auto node = init_dora_node();
 
-  const auto config = robot_config::LoadFromFile(
-      robot_config::ResolveConfigPath("robot_config/rsarm_v0.json"));
+  // 設定は robot_control_manager が配る robot_info で受け取る (入力 robot_info を yaml で繋ぐこと)
+  const auto received = ReceiveRobotConfig(node, "rsarm_controller");
+  if (!received.config) return received.exit_code;
+  const RobotConfig& config = *received.config;
   const int n = static_cast<int>(config.axes.size());
 
   if (config.model_urdf.empty()) {

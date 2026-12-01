@@ -31,8 +31,8 @@ def repo_path(rel: str) -> Path:
 
 
 def load_realsense_cfg(robot_config: str) -> dict:
-    """robot_config の "realsense" セクション (無ければ {})。"""
-    return json.loads(repo_path(robot_config).read_text()).get("realsense", {})
+    """robot_config の perception.realsense (無ければ {})。"""
+    return json.loads(repo_path(robot_config).read_text()).get("perception", {}).get("realsense", {})
 
 
 def cube_edge_m(cube_config: Path) -> float:

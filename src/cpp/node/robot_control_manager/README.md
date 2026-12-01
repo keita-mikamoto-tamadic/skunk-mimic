@@ -129,8 +129,10 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
    途絶えていたら SERVO_OFF にする。配線は任意 (`dataflow_mimic.yaml` は配線していない。YAML のコメント参照)。
 4. **`run_command` の途絶** — `run_command_timeout` (既定は無効)。
 5. **入力サイズの確認** — `motor_status` / `run_command` / `ff_torque` / `gain_command` は軸数ぶんのサイズと一致しなければ捨てる
-   (`ROBOT_CONFIG` が送信側と違うときに、ゼロ埋めの値で動かないように)。
-6. **起動時の config 検証** — 満たさなければ起動しない。
+   (軸数の違う相手と繋がったときに、ゼロ埋めの値で動かないように)。
+6. **起動時の config 検証** — 満たさなければ起動しない。検証は dora に繋ぐ前に行うので、dataflow の起動が
+   失敗する (他のノードが `robot_info` を待ち続ける状態にならない)。形そのものの検証 (セクションが無い・
+   知らないキー・型) は `robot_config.cpp` が行う。以下は RCM の前提:
    - 既定方式で READY 補間する軸の `velocity_limit` / `accel_limit` が NaN (車輪に `ready_hold` を書き忘れた config)。
    - `protocol: foctive` で `rcm_motor_state` が無い / `moteus` で指定している。
    - `rcm_motor_state` 指定時に、`mech_lim_min < mech_lim_max` でない、または `initial_position` がその範囲の外。
@@ -141,16 +143,19 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 
 ## robot_config のキー (RCM が使うもの)
 
+RCM の持ち分は `lifecycle` セクション (トップレベルと、各軸の中)。形の全体は `robot_config/README.md`。
+
 | キー | 場所 | 既定 | 意味 |
 |------|------|------|------|
-| `interpolation_time` | トップ | 必須 | READY の所要時間 [s] |
-| `rcm_motor_state` | トップ | 未指定 | 上の表。指定できるのは `"PURE_IMPEDANCE"` |
-| `run_command_timeout` | トップ | `0.0` (無効) | RUN でパススルー中に `run_command` がこの秒数途絶えたら STOP |
-| `initial_position` | 軸 | 必須 | READY の目標 |
-| `kp_scale` / `kd_scale` | 軸 | 1.0 / 1.0 | RCM が指令を作る間 (STOP、READY) のゲインの**既定値**。`gain_command` で上書きでき、RUN 中は `run_command` の値が通る |
-| `velocity_limit` / `accel_limit` / `torque_limit` | 軸 | 必須 | 既定値かつ上限。RUN 中は `run_command` で下げられる |
-| `ready_hold` | 軸 | 未指定 | `{"motor_state","kp_scale","kd_scale"}`。READY で補間せずこの指令 (`ref_val` 0) を出す。`motor_state` は `"VELOCITY"` のみ (mimic の車輪) |
-| `mech_lim_min` / `mech_lim_max` | 軸 | 必須 | `rcm_motor_state` 指定時、RUN の位置指令をこの範囲に収める |
+| `interpolation_time` | `lifecycle` | 必須 | READY の所要時間 [s] |
+| `rcm_motor_state` | `lifecycle` | 未指定 | 上の表。指定できるのは `"PURE_IMPEDANCE"` |
+| `run_command_timeout` | `lifecycle` | `0.0` (無効) | RUN でパススルー中に `run_command` がこの秒数途絶えたら STOP |
+| `protocol` | `device` | 必須 | 持ち主は DCM。RCM は `rcm_motor_state` との組み合わせの検証とフォルトの読み方に使う |
+| `initial_position` | 軸の `lifecycle` | 必須 | READY の目標 |
+| `kp_scale` / `kd_scale` | 軸の `lifecycle` | 1.0 / 1.0 | RCM が指令を作る間 (STOP、READY) のゲインの**既定値**。`gain_command` で上書きでき、RUN 中は `run_command` の値が通る |
+| `velocity_limit` / `accel_limit` / `torque_limit` | 軸の `lifecycle` | 必須 | 既定値かつ上限。RUN 中は `run_command` で下げられる |
+| `ready_hold` | 軸の `lifecycle` | 未指定 | `{"motor_state","kp_scale","kd_scale"}`。READY で補間せずこの指令 (`ref_val` 0) を出す。`motor_state` は `"VELOCITY"` のみ (mimic の車輪) |
+| `mech_lim_min` / `mech_lim_max` | 軸の `lifecycle` | 必須 | `rcm_motor_state` 指定時、RUN の位置指令をこの範囲に収める |
 
 ## Dora I/O
 
@@ -162,6 +167,8 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 | 入力 | `ff_torque` | AxisFeedforward[] | 任意。`rcm_motor_state` 指定時の FF トルク (重力補償など) |
 | 入力 | `gain_command` | AxisGain[] | 任意。RCM が指令を作る間のゲインを変える (上の「ゲイン」) |
 | 入力 | `watchdog` | dora timer | 任意。`motor_status` 途絶の検出周期 |
+| 入力 | `robot_info_tick` | dora timer (1000 ms) | `robot_info` を出し直す周期 |
+| 出力 | `robot_info` | UTF-8 の JSON (UInt8 の配列) | 設定 (`robot_config` に既定値を埋めたもの)。起動直後と `robot_info_tick` ごと。他の全ノードがここから設定を受け取る (下の「設定を配る」) |
 | 出力 | `motor_commands` | AxisRef[] | DCM へ送る最終コマンド |
 | 出力 | `state_status` | uint8 (State) | 現在のステート (変化時 + 約 10 Hz) |
 | 出力 | `rcm_status` | RcmStatus (24 B) | 状態の詳細 (変化時 + 約 20 Hz) |
@@ -180,9 +187,22 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 RCM は ±`torque_limit` でクランプし、途絶えたら最後の値を使い続ける (止まって保持している間はそれが正しい値)。
 RUN でパススルー中は足さない (`run_command` が自分で `ref_val_2` を持つ)。
 
+## 設定を配る (`robot_info`)
+
+`robot_config` のファイルを読むのは RCM だけ (環境変数 `ROBOT_CONFIG`、必須)。シミュレーションでも実機でも
+必ずいるノードが RCM だけなので、配る役を持つ。
+
+- 読み込みと検証は `init_dora_node()` の前に行う。不正なら終了コード 1 で終わり、dataflow は Failed になる。
+- 既定値を埋めた JSON 全体 (`robot_config::Normalize` の結果) を `robot_info` として、起動直後と 1 秒ごと
+  (`robot_info_tick`) に出す。dora には後から繋いだ相手へ最後の値を渡す仕組みが無く、dataflow の外のツール
+  (`data_viewer.py` / `web_monitor.py`) も読むので、定期的に出し直す。
+- 他のノードは最初の 1 通を受け取ってから動き始める (受け取り方は `robot_config/README.md` の「配り方」)。
+  RCM は自分で読んだ設定で動くので、`robot_info` を出すこと以外に RCM の動作は変わらない。
+
 ## 起動シーケンス
 
-1. DCM は起動直後から tick ごとに `motor_status` を出す (RCM やコントローラの状態によらない)。
+1. RCM が `robot_info` を出す。DCM はそれを受け取ってから CAN を開き、以後 tick ごとに `motor_status` を出す
+   (RCM の状態やコントローラによらない)。
 2. SERVO_ON: 既定方式はすぐに STOP の指令を出す。`rcm_motor_state` 指定時は指令を OFF のままにし、
    次に届いた `motor_status` の実測位置を保持位置にしてからサーボを入れる
    (`motor_status` を一度も受けていない、またはフォルト中なら受理しない)。
@@ -200,6 +220,8 @@ cd src/cpp && mkdir -p build && cd build && cmake .. && make
 
 `robot_control_manager_test` は `RobotControlManager` クラスを `main.cpp` と同じ順序で駆動する。
 
+- **設定の読み取り**: 4 本の `robot_config` を読んだ結果 (`RobotConfig` の全フィールド) を
+  `testdata/<robot>.config.golden.txt` と突き合わせる。JSON の形やパーサを変えて、読んだ結果が変わると落ちる。
 - **mimic (既定方式)**: 実物の `mimic_v2_5.json` / `mimic_v2.json` で一連の操作を再生し、出力の `motor_commands` を
   `testdata/*.golden.txt` と突き合わせる。RCM を変更して mimic の指令が変わると落ちる。
   意図した変更なら差分を確認してから `--update` で記録し直す。

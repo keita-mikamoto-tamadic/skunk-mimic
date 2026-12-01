@@ -185,7 +185,7 @@ def check_robot_files() -> list:
             axes = json.loads(config.read_text())["axes"]
             if [a["name"] for a in axes] != rsarm.JOINT_NAMES:
                 warnings.append(f"{config}: 軸の並び {[a['name'] for a in axes]} != {rsarm.JOINT_NAMES}")
-            pose = [a["initial_position"] for a in axes]
+            pose = [a["lifecycle"]["initial_position"] for a in axes]
             if not np.array_equal(pose, rsarm.DEFAULT_JOINT_POS):
                 warnings.append(f"{config}: initial_position {pose} != 既定姿勢 {rsarm.DEFAULT_JOINT_POS.tolist()}")
             print(f"  {config}: 照合した")

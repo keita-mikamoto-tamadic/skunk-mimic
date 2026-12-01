@@ -122,7 +122,7 @@ def main():
     cfg = cube_pose.load_realsense_cfg(os.environ.get("ROBOT_CONFIG", "robot_config/rsarm_v0.json"))
     for key in ("cube_config", "calib_points", "extrinsic"):
         if key not in cfg:
-            raise SystemExit(f"robot_config の realsense.{key} が無い")
+            raise SystemExit(f"robot_config の perception.realsense.{key} が無い")
     cube_config = cube_pose.repo_path(cfg["cube_config"])
     out_path = cube_pose.repo_path(cfg["extrinsic"])
     edge = cube_pose.cube_edge_m(cube_config)

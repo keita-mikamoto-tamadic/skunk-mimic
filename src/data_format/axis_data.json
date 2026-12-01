@@ -154,7 +154,7 @@
     },
     {
       "name": "SettingsRequest",
-      "doc": "foctive_web_gui → device_control_manager: 設定モード要求(cmd で分岐)",
+      "doc": "上位ノード (flywheel_sysid など) → device_control_manager: 設定モード要求(cmd で分岐)",
       "fields": [
         {
           "name": "device_id",
@@ -180,7 +180,7 @@
     },
     {
       "name": "SettingsResult",
-      "doc": "device_control_manager → foctive_web_gui: 設定モード結果(scalar)",
+      "doc": "device_control_manager → 上位ノード: 設定モード結果(scalar)",
       "fields": [
         {
           "name": "cmd",
@@ -211,7 +211,7 @@
     },
     {
       "name": "ParamScalars",
-      "doc": "device_control_manager → foctive_web_gui: cmd=102/101 全読み出し結果(47 scalar + LUT, 生ビット)。index は wire param_index(ParamIndex と一致)。LUT(elec_angle_ofs, index 8)は構造体上は末尾だが wire index は 8",
+      "doc": "device_control_manager → 上位ノード (foctive_checker も同じ並びで返す): cmd=102/101 全読み出し結果(47 scalar + LUT, 生ビット)。index は wire param_index(ParamIndex と一致)。LUT(elec_angle_ofs, index 8)は構造体上は末尾だが wire index は 8",
       "fields": [
         {
           "name": "motor_id",
@@ -506,7 +506,7 @@
     },
     {
       "name": "CaptureRequest",
-      "doc": "foctive_web_gui → device_control_manager: FOCTIVE RAM キャプチャ (電流ステップ応答) 要求。DCM が開始→全点読み出し→Idle (サーボ OFF) まで一括で行う",
+      "doc": "上位ノード → device_control_manager: FOCTIVE RAM キャプチャ (電流ステップ応答) 要求。DCM が開始→全点読み出し→Idle (サーボ OFF) まで一括で行う",
       "fields": [
         {
           "name": "device_id",
@@ -537,7 +537,7 @@
     },
     {
       "name": "CaptureResult",
-      "doc": "device_control_manager → foctive_web_gui: RAM キャプチャ結果。ok=0 でも記録できた分は count に入る",
+      "doc": "device_control_manager → 上位ノード: RAM キャプチャ結果。ok=0 でも記録できた分は count に入る",
       "fields": [
         {
           "name": "ok",

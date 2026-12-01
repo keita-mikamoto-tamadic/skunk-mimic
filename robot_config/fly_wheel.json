@@ -1,23 +1,11 @@
 {
   "robot_name": "fly_wheel",
-  "transport": "socketcan",
-  "protocol": "foctive",
-  "comm_ch": ["can0"],
-  "axis_count": 1,
-  "interpolation_time": 3.0,
+  "device": {"transport": "socketcan", "protocol": "foctive", "comm_ch": ["can0"]},
+  "lifecycle": {"interpolation_time": 3.0},
   "axes": [
-    {
-      "index": 0,
-      "name": "wheel",
-      "device_id": 2,
-      "comm_ch": 0,
-      "motdir": 1,
-      "initial_position": 0.0,
-      "mech_lim_max": 0.0,
-      "mech_lim_min": 0.0,
-      "velocity_limit": 18.0,
-      "accel_limit": 50.0,
-      "torque_limit": 2.0
-    }
+    {"name": "wheel",
+     "device":    {"device_id": 2, "comm_ch": 0, "motdir": 1},
+     "lifecycle": {"initial_position": 0.0, "mech_lim_max": 0.0, "mech_lim_min": 0.0, "velocity_limit": 18.0,
+                   "accel_limit": 50.0, "torque_limit": 2.0}}
   ]
 }
