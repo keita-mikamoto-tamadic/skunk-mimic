@@ -41,7 +41,7 @@ lerobot_ws で `uv run policy_server.py outputs/<名前>` を起動しておく�
   RSARM_POLICY_Z            送る TCP ゴールの z [m] (既定 = タスクの作業高さ。push は -0.265 = rsarm_controller の
                             RSARM_Z_MIN)。方策が z を出すタスクでは使わない
   RSARM_POLICY_BOX_TIMEOUT  箱を見失ったまま動き続けてよい時間 [s] (既定 2.0。デモでは最長 1.1 s)
-  (軸の並びの確認には、robot_control_manager が配る robot_info を使う)
+  ROBOT_CONFIG              robot_config JSON (必須)。軸の並びがデモと同じかの確認に使う
 """
 
 import json
@@ -63,7 +63,7 @@ from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, 
 from lib.command_data_format import TcpCommand, pack_tcp_command  # 自動生成
 from lib.il import demo as demo_io
 from lib.il import image as image_io
-from lib import robot_info
+from lib import robot_config_file
 from lib.il import protocol, rsarm, tasks
 from lib.image_msg import decode_image
 from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
@@ -102,6 +102,10 @@ class Handler(GuiHandler):
 
 def main():
     global state_json
+    joint_names = [axis["name"] for axis in robot_config_file.load()["device"]["motor"]["axes"]]
+    if joint_names != rsarm.JOINT_NAMES:
+        sys.exit(f"[rsarm_policy] 軸の並び {joint_names} がデモ ({rsarm.JOINT_NAMES}) と違う")
+    n_axes = len(joint_names)
     execute_env = int(os.environ.get("RSARM_POLICY_EXECUTE", "0"))
     z_env = os.environ.get("RSARM_POLICY_Z")
     box_timeout = float(os.environ.get("RSARM_POLICY_BOX_TIMEOUT", "2.0"))
@@ -110,14 +114,6 @@ def main():
     port = serve(Handler, int(os.environ.get("RSARM_POLICY_PORT", "8798")), "rsarm_policy")
     node = Node("rsarm_policy")
     print(f"[rsarm_policy] 操作ページ: http://localhost:{port}/ (方策サーバー {client.address})")
-
-    info = robot_info.wait(node, "rsarm_policy")   # 設定は RCM から。届くまで待つ
-    if info is None:
-        return
-    joint_names = robot_info.axis_names(info)
-    if joint_names != rsarm.JOINT_NAMES:
-        sys.exit(f"[rsarm_policy] 軸の並び {joint_names} がデモ ({rsarm.JOINT_NAMES}) と違う")
-    n_axes = len(joint_names)
 
     def command_fields(task, action):
         """policy_command の欄 → 行動の何番目か (int)、または固定値 (float)。z が固定値なら RSARM_POLICY_Z で上書きできる。"""

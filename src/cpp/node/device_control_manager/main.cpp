@@ -26,15 +26,13 @@
 #include "../../lib/robot_config.hpp"
 #include "../../lib/shm_data_format.hpp"
 #include "../../lib/dora_helpers.hpp"
-#include "../../lib/robot_info.hpp"
 #include "../../interface/motor_driver.hpp"
 #include "../../driver/moteus_can_driver.hpp"
 #include "../../driver/foctive_can_driver.hpp"
 #include "../../driver/dummy_driver.hpp"
 
-// 設定は robot_control_manager が配る robot_info で受け取る (ROBOT_CONFIG は読まない)。
-// 受け取るまで CAN は開かないので、robot_control_manager のいない dataflow では動かない。
-// 入力 robot_info (kRobotInfo、lib/robot_info.hpp) を yaml で繋ぐこと。
+// config パスは環境変数 ROBOT_CONFIG で指定する (必須)。読むのは device.bus と device.motor。
+// 相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
 
 // 入出力ID
 constexpr const char* kInputTick          = "tick";
@@ -89,18 +87,23 @@ struct ChannelBundle {
 };
 
 int main() {
+    // config は dora 接続前に読む: 設定の誤り (パス、形) で dataflow の起動そのものを失敗させ、
+    // dora なしの単体起動 (ROBOT_CONFIG 解決の検証等) も可能にする
+    RobotConfig config;
+    try {
+        config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
+    } catch (const std::exception& e) {
+        std::cerr << "config rejected: " << e.what() << std::endl;
+        return 1;
+    }
+    std::cout << config.robot_name
+              << " (" << config.axes.size() << " axes)" << std::endl;
+
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
 
     // dora ランタイム生成後にメインスレッドだけ RT 化 (理由は SetRealtimePriority のコメント)
     SetRealtimePriority(80);
-
-    // 設定 (どのバスの、どのプロトコルの、どの ID か) が届くまで待つ。それまで CAN は開かない
-    const auto received = ReceiveRobotConfig(node, "device_control_manager");
-    if (!received.config) return received.exit_code;
-    const RobotConfig& config = *received.config;
-    std::cout << config.robot_name
-              << " (" << config.axes.size() << " axes)" << std::endl;
 
     // ドライバ初期化: comm_ch 毎に 1 インスタンス
     std::vector<ChannelBundle> channels(config.comm_ch.size());

@@ -297,13 +297,12 @@ def main():
     cfg_path = os.environ.get("ROBOT_CONFIG", "robot_config/fly_wheel.json")
     if not os.path.isabs(cfg_path) and not os.path.exists(cfg_path):
         cfg_path = os.path.join(REPO_ROOT, cfg_path)
-    # このノードの dataflow には robot_control_manager がいない (robot_info を受け取れない) ので、
-    # 必要な値だけファイルから直接読む (形は robot_config/README.md)
+    # 必要な値だけ読む (形は robot_config/README.md)
     with open(cfg_path, encoding="utf-8") as f:
         cfg = json.load(f)
-    axis = SimpleNamespace(name=cfg["axes"][0]["name"],
-                           device_id=cfg["axes"][0]["device"]["device_id"])
-    transport = cfg["device"]["transport"]
+    axis0 = cfg["device"]["motor"]["axes"][0]
+    axis = SimpleNamespace(name=axis0["name"], device_id=axis0["device_id"])
+    transport = cfg["device"]["bus"]["transport"]
     is_dummy = transport == "dummy"
     print(f"[flywheel_sysid] config: {cfg['robot_name']} axis='{axis.name}' "
           f"device_id={axis.device_id} transport={transport}")

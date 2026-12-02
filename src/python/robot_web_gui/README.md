@@ -15,12 +15,13 @@ bash scripts/pcan_setup.bash can0 can1 keep
 bash scripts/dora_rt_damon.bash
 dora start dora_dataflow/dataflow_mimic.yaml
 # robot (別ターミナル、dynamic ノード attach)
-cd src/python && uv run robot_web_gui/robot_web_gui.py
+cd src/python && \
+ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
 # PC のブラウザで http://<robot-ip>:8766/
 ```
 
 表示 (motor_status/imu_data) は web_monitor (PC 上):
-`DORA_COORDINATOR_ADDR=<robot-ip> python3 tools/gui/web_monitor.py` → :8765
+`DORA_COORDINATOR_ADDR=<robot-ip> ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 tools/gui/web_monitor.py` → :8765
 
 ## ボタンと RCM 遷移ガード
 
@@ -44,7 +45,5 @@ cd src/python && uv run robot_web_gui/robot_web_gui.py
 ## 環境変数
 
 - `ROBOT_WEB_GUI_PORT` HTTP ポート (既定 8766)
-
-設定 (robot 名と interpolation_time) は環境変数ではなく、RCM が配る `robot_info` で受け取る
-(yaml に `robot_info: robot_control_manager/robot_info` を繋ぐ)。届くまでの 1 秒ほどは `/status` が 503 を返し、
-`/cmd` は通る (RUN だけは READY の所要時間が分からないので断る)。
+- `ROBOT_CONFIG` robot_config JSON (必須。robot 名と `motion_task.interpolation_time` を取る。
+  相対パスはリポジトリルート基準)

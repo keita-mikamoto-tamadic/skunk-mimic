@@ -146,7 +146,7 @@ hip は model.json の range (0.6〜1.6 rad) がそのまま来る。
 
 ## 4. angle_pid への組み込み
 
-- コンストラクタ: robot_config に `controller.model_mjcf` があり、hip_pitch_*/knee_*/wheel_* の軸があれば
+- コンストラクタ: robot_config に `model.mjcf` があり、hip_pitch_*/knee_*/wheel_* の軸があれば
   `PostureIk::Load` (joint 名 = 軸名) → 有効。初期姿勢 (`initial_position`) での重心高さ h0 を計算し、指令範囲を
   `[h0, h0 + kMaxComRise]` にする (v2_5 は 0.08 m で hip が可動域下限 0.6 rad に当たる)。
 - `SetDriveCommand`: `height` (正規化 −1..1) × `kMaxComHeightVel` [m/s] をレートとして保持。
@@ -157,9 +157,9 @@ hip は model.json の range (0.6〜1.6 rad) がそのまま来る。
 - 無効時 (model 未指定 / 関節が引けない) は従来どおり hip/knee = `initial_position` 固定。
   起動ログに `posture IK: enabled/disabled (...)` が出る。
 
-設定 (robot_config/mimic_v2_5.json) は `controller` の 1 行だけ:
+設定 (robot_config/mimic_v2_5.json) は `model` の 1 行だけ:
 ```json
-"controller": {"name": "angle_pid", "model_mjcf": "robot_file/mimic_v2_5/mimic_v2_5.xml"},
+"model": {"mjcf": "robot_file/mimic_v2_5/mimic_v2_5.xml"},
 ```
 MJCF 側が robot_config に合わせる (joint 名 = 軸名) ので、軸ごとの追加パラメータは無い。
 mujoco_backend も同じ理由で joint 名を持たず、actuator (名前 = 軸名) の transmission から joint を引く。

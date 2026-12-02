@@ -1,8 +1,9 @@
 # robot_config
 
-ロボット 1 台分の設定。1 ファイル = 1 ロボットで、中は **持ち主ごとのセクション** に区切ってある。
-ファイルを読むのは `robot_control_manager` (RCM) だけで、他のノードは RCM が配る `robot_info` を受け取る
-(配り方は下の「配り方」)。
+ロボット 1 台分の設定。1 ファイル = 1 ロボットで、中は **種類ごとの区画** に区切ってある (ノード別ではない)。
+設定は起動前に決まる静的なデータなので、トピックでは配らない: 各ノードが `ROBOT_CONFIG` のファイルを自分で読み、
+必要な区画から必要な値を取る (読み方は下の「読み方」)。実行中に変わる値 (ゲイン、状態、指令) は
+`gain_command` / `rcm_status` / `motor_commands` で流れている。
 
 | ファイル | ロボット |
 |---|---|
@@ -16,109 +17,185 @@
 ```json
 {
   "robot_name": "rsarm_v0",
-  "device":     {"transport": "socketcan", "protocol": "foctive", "comm_ch": ["can0"]},
-  "lifecycle":  {"interpolation_time": 3.0, "rcm_motor_state": "PURE_IMPEDANCE", "run_command_timeout": 0.1},
-  "controller": {"model_urdf": "robot_file/rsarm_v0/rsarm.urdf", "grav_scale": 0.8, "keepout_boxes": [...]},
-  "imu":        {"mount_rpy_deg": [180.0, 0.0, 0.0]},
-  "perception": {"realsense": {...}},
-  "axes": [
-    {"name": "shoulder_pitch",
-     "device":    {"device_id": 1, "comm_ch": 0, "motdir": 1},
-     "lifecycle": {"initial_position": -0.051, "mech_lim_max": 1.745329, "mech_lim_min": -2.356194,
-                   "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0,
-                   "kp_scale": 0.8, "kd_scale": 0.8}}
-  ]
+  "device": {
+    "bus":   {"transport": "socketcan", "comm_ch": ["can0"]},
+    "motor": {
+      "protocol": "foctive",
+      "fixed_motor_state": "PURE_IMPEDANCE",
+      "axes": [
+        {"name": "shoulder_pitch", "device_id": 1, "comm_ch": 0, "motdir": 1,
+         "initial_position": -0.051, "mech_lim_max": 1.745329, "mech_lim_min": -2.356194,
+         "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 0.8, "kd_scale": 0.8}
+      ]
+    },
+    "camera": {"calib_points": "robot_file/table_coordinate.csv", "extrinsic": "robot_file/rsarm_v0/camera_extrinsic.json"},
+    "imu":    {"mount_rpy_deg": [180.0, 0.0, 0.0]}
+  },
+  "model": {"urdf": "robot_file/rsarm_v0/rsarm.urdf"},
+  "motion_task": {
+    "interpolation_time": 3.0,
+    "run_command_timeout": 0.1,
+    "grav_scale": 0.8,
+    "keepout_boxes": [{"name": "table_post", "center": [0.0, 0.083, -0.133], "size": [0.06, 0.03, 0.32]}],
+    "cube_config": "robot_file/target_cube/config.json"
+  }
 }
 ```
 
-軸は `axes` の配列で、**並びが軸の番号** (`motor_commands` / `motor_status` の並び)。`index` や `axis_count` は書かない。
-軸の中も同じ持ち主で分ける。
+| 区画 | 何を書くか |
+|---|---|
+| `device` | 付いているデバイス。種類ごとに分ける: `bus` (モータと話すバス)、`motor` (モータと軸)、`camera`、`imu`。力覚センサなどを足すときもここに種類の名前で足す |
+| `model` | 機体のモデル (URDF / MJCF)。機体の物理量 (車輪半径、重心高さなど) を config に出すときもここ |
+| `motion_task` | デバイスとモデル以外の「何をどう動かすか」。動かし方の設定や作業空間の制約をここに書き足していく |
 
-## セクションとキー
+軸は `device.motor.axes` の配列で、**並びが軸の番号** (`motor_commands` / `motor_status` の並び)。リミットと初期姿勢も
+軸のブロックに置く。
+
+## 区画とキー
 
 「必須」以外は省略できる (既定値は表のとおり)。パスはリポジトリルートからの相対。
 
-### 共有 (全員が読む)
+### トップレベル
 
 | キー | | 内容 |
 |---|---|---|
 | `robot_name` | 必須 | ロボットの名前 (ログ・画面の表示) |
-| `axes[].name` | 必須 | 軸の名前。重複不可。MJCF / URDF の駆動 joint 名と同じにする約束 |
+| `device` / `motion_task` | 必須 | 下の区画 |
+| `model` | 省略可 | 下の区画 |
 
-### `device` — device_control_manager とドライバ
+### `device.bus` — モータと話すバス
 
-どのハードをどう駆動するかなので、**3 つとも必須** (省略したら moteus / can0 になる、という読み方をしない)。
-
-| キー | | 内容 |
-|---|---|---|
-| `device.transport` | 必須 | `"socketcan"` / `"dummy"` (ハードなし) |
-| `device.protocol` | 必須 | `"moteus"` / `"foctive"` |
-| `device.comm_ch` | 必須 | SocketCAN の netdev 名の配列 (例 `["can0", "can1"]`)。重複不可 |
-| `axes[].device.device_id` | 必須 | モータの ID。チャンネルをまたいでも重複不可 |
-| `axes[].device.motdir` | 必須 | 回転方向 (`1` / `-1`) |
-| `axes[].device.comm_ch` | 既定 `0` | `device.comm_ch` の何番目のバスにいるか |
-
-### `lifecycle` — robot_control_manager
+どのバスで話すかなので、**どちらも必須** (省略したら can0 になる、という読み方をしない)。
 
 | キー | | 内容 |
 |---|---|---|
-| `lifecycle.interpolation_time` | 必須 | READY (初期姿勢への移動) の時間 [s] |
-| `lifecycle.rcm_motor_state` | 省略可 | RCM が自分で作る指令 (STOP の保持・READY の移動) の MotorState の名前。省略 = モータ側のプロファイルに任せる (moteus)。FOCTIVE では必須 (例 `"PURE_IMPEDANCE"`) |
-| `lifecycle.run_command_timeout` | 既定 `0` | RUN 中に `run_command` がこの秒数途絶えたら STOP へ落とす。`0` = 無効 |
-| `axes[].lifecycle.initial_position` | 必須 | READY の目標姿勢 [rad] |
-| `axes[].lifecycle.mech_lim_max` / `mech_lim_min` | 必須 | 機械的な可動範囲 [rad] (ストッパー角) |
-| `axes[].lifecycle.reset_at` | 既定 `"min"` | ゼロ点セットで押し当てる側 (`"max"` / `"min"`) |
-| `axes[].lifecycle.velocity_limit` / `accel_limit` | 必須 | 数値、または `"nan"` (リミットなし。車輪など) |
-| `axes[].lifecycle.torque_limit` | 必須 | [Nm] |
-| `axes[].lifecycle.kp_scale` / `kd_scale` | 既定 `1.0` | RCM が作る指令のゲインの既定値 (実行時に `gain_command` で上書きできる) |
-| `axes[].lifecycle.ready_hold` | 省略可 | `{"motor_state", "kp_scale", "kd_scale"}`。READY でこの軸を補間せず、この指令で保持する (連続回転する車輪用) |
+| `transport` | 必須 | `"socketcan"` / `"dummy"` (ハードなし) |
+| `comm_ch` | 必須 | SocketCAN の netdev 名の配列 (例 `["can0", "can1"]`)。重複不可。複数チャンネルはここに並べる |
+
+### `device.motor` — モータと軸
+
+| キー | | 内容 |
+|---|---|---|
+| `protocol` | 必須 | `"moteus"` / `"foctive"` |
+| `fixed_motor_state` | 省略可 | 上位 (RCM) が自分で作る指令 (STOP の保持・READY の移動) の MotorState を 1 つに固定する。MotorState の名前で書く。省略 = モータ側のプロファイルに任せる (moteus)。FOCTIVE は制御モード同士の直接遷移を無視するので必須 (指定できるのは `"PURE_IMPEDANCE"`) |
+| `axes` | 必須 | 軸の配列 (1 本以上) |
+
+軸 (`device.motor.axes[]`):
+
+| キー | | 内容 |
+|---|---|---|
+| `name` | 必須 | 軸の名前。重複不可。MJCF / URDF の駆動 joint 名と同じにする約束 |
+| `device_id` | 必須 | モータの ID。チャンネルをまたいでも重複不可 |
+| `motdir` | 必須 | 回転方向 (`1` / `-1`) |
+| `comm_ch` | 既定 `0` | `device.bus.comm_ch` の何番目のバスにいるか |
+| `initial_position` | 必須 | READY の目標姿勢 [rad] |
+| `mech_lim_max` / `mech_lim_min` | 必須 | 機械的な可動範囲 [rad] (ストッパー角) |
+| `reset_at` | 既定 `"min"` | ゼロ点セットで押し当てる側 (`"max"` / `"min"`) |
+| `velocity_limit` / `accel_limit` | 必須 | 数値、または `"nan"` (リミットなし。車輪など) |
+| `torque_limit` | 必須 | [Nm] |
+| `kp_scale` / `kd_scale` | 既定 `1.0` | RCM が作る指令のゲインの既定値 (実行時に `gain_command` で上書きできる) |
+| `ready_hold` | 省略可 | `{"motor_state", "kp_scale", "kd_scale"}`。READY でこの軸を補間せず、この指令で保持する (連続回転する車輪用) |
 
 リミットとゲインは **既定値 (リミットは上限)** で、RUN 中は `run_command` の値が使われる。
 
-### `controller` — RUN の中身を作るノード (stabilizer / rsarm_controller)
+### `device.imu`
 
 | キー | | 内容 |
 |---|---|---|
-| `controller.name` | 既定 `"angle_pid"` | stabilizer の制御則 (`angle_pid` / `lqr` …) |
-| `controller.model_mjcf` | 既定 `""` | MuJoCo モデル。stabilizer の姿勢 IK が読む。空なら IK 無効 |
-| `controller.model_urdf` | 既定 `""` | URDF。rsarm_controller の IK・重力補償が読む |
-| `controller.grav_scale` | 既定 `0` | 重力補償トルクの倍率の初期値 (GUI で変更可) |
-| `controller.keepout_boxes` | 既定 `[]` | `{"name", "center": [x,y,z], "size": [x,y,z]}`。肘を入れない直方体 |
+| `mount_rpy_deg` | 既定 `[0,0,0]` | IMU の取り付け回転 RPY [deg] |
 
-### `imu` — imu_node
+### `device.camera`
+
+C++ は読まない (中身を検証しない)。今あるキー:
 
 | キー | | 内容 |
 |---|---|---|
-| `imu.mount_rpy_deg` | 既定 `[0,0,0]` | IMU の取り付け回転 RPY [deg] |
+| `extrinsic` | 省略可 | カメラの外部パラメータの JSON (`realsense_box/calibrate.py` が書く) |
+| `calib_points` | 省略可 | キャリブ点の CSV |
 
-### `perception` — カメラなどの認識ノード
+### `model` — 機体のモデル
 
-C++ は読まない (中身を検証せず、そのまま配る)。今あるのは `perception.realsense`
-(`cube_config` / `calib_points` / `extrinsic`。`src/python/realsense_box` が読む)。
-
-## 持ち主以外が読んでいる値
-
-区切りは「誰が決める値か」で、読むのを禁じてはいない。今ある越境:
-
-| 読む側 | 読んでいる値 | 用途 |
+| キー | | 内容 |
 |---|---|---|
-| RCM | `device.protocol` | `rcm_motor_state` との組み合わせの検証 (FOCTIVE は必須、moteus は不可)、フォルトの読み方 |
-| stabilizer | 軸の `initial_position`、リミット | hip / knee の基準姿勢、`run_command` に載せるリミット |
-| rsarm_controller | `lifecycle.interpolation_time`、軸の `initial_position`、可動範囲、リミット、`kp_scale` / `kd_scale` | 自前の軌道生成、関節範囲、RUN 開始時のゲイン |
-| GUI (`foctive_robot_gui` / `robot_web_gui`) | 軸の名前、可動範囲、既定ゲイン、`interpolation_time` | 表示 |
-| `mjmodel_converter.py` / `com_comp.py` | 軸の名前と並び、`initial_position`、`torque_limit` | MJCF の生成 (dataflow の外。ファイルを直接読む) |
+| `urdf` | 既定 `""` | URDF。rsarm_controller の IK・重力補償が読む |
+| `mjcf` | 既定 `""` | MuJoCo モデル。stabilizer の姿勢 IK が読む。空なら IK 無効 |
+
+### `motion_task` — 何をどう動かすか
+
+| キー | | 内容 |
+|---|---|---|
+| `interpolation_time` | 必須 | READY (初期姿勢への移動) の時間 [s] |
+| `run_command_timeout` | 既定 `0` | RUN 中に `run_command` がこの秒数途絶えたら STOP へ落とす。`0` = 無効 |
+| `controller` | 既定 `{"type": "angle_pid"}` | RUN の制御則。`type` = stabilizer の制御則の種類 (`angle_pid` / `lqr`)。今あるキーは `type` だけ |
+| `grav_scale` | 既定 `0` | 重力補償トルクの倍率の初期値 (GUI で変更可) |
+| `keepout_boxes` | 既定 `[]` | `{"name", "center": [x,y,z], "size": [x,y,z]}`。肘を入れない直方体 |
+| `cube_config` | 省略可 | 対象物の定義 (aprilcube の config.json)。`realsense_box` が読む |
+
+模倣学習のタスク定義 (観測・行動・ゴール) は別物で、`src/python/lib/il/tasks/` にある。同じ値を両方に書かない。
+
+制御器の定数を config に出すときの置き場所: 機体の物理量は `model`、現場で調整する値 (目標ピッチ、ゲイン、速度上限
+など) は `motion_task.controller`、その制御則のコードとセットでしか意味を持たない値 (不感帯、反復のステップ上限など)
+はコードのまま。今はどれもコードにある (`angle_pid_controller.hpp` などの `constexpr`)。
+
+## 今、誰が何を読んでいるか
+
+区画は読むノードと対応していない。下は現状の記録で、区切りの基準ではない。
+
+| 読む側 | 読んでいる値 |
+|---|---|
+| device_control_manager とドライバ | `device.bus`、`device.motor` の `protocol`、軸の `device_id` / `comm_ch` / `motdir` |
+| robot_control_manager (RCM) | `device.motor` の `protocol` / `fixed_motor_state`、軸の全部、`motion_task` の `interpolation_time` / `run_command_timeout` |
+| stabilizer | 軸の名前・`initial_position`・リミット、`model.mjcf`、`motion_task.controller` |
+| rsarm_controller | 軸の名前・`initial_position`・可動範囲・リミット・`kp_scale` / `kd_scale`、`model.urdf`、`motion_task` の `interpolation_time` / `grav_scale` / `keepout_boxes` |
+| imu_node | `device.imu` |
+| `realsense_box`、`realsense_box/calibrate*.py` | `device.camera`、`motion_task.cube_config` |
+| GUI (`foctive_robot_gui` / `robot_web_gui`) | `robot_name`、軸の名前・可動範囲・`initial_position`、`motion_task.interpolation_time` (表示用) |
+| `rsarm_web_input` / `rsarm_policy` | 軸の名前と並び、`device.camera.extrinsic` |
+| `data_viewer.py` / `web_monitor.py` | `robot_name`、軸の名前と `device_id` (表示用) |
+| `mjmodel_converter.py` / `com_comp.py` / `lib/il/selftest.py` | 軸の名前と並び、`initial_position`、`torque_limit` |
+
+## 読み方
+
+パスは環境変数 `ROBOT_CONFIG` で渡す (**必須**。既定のファイルは無い: 指定し忘れたまま別のロボットの設定で
+動かさない)。相対パスはリポジトリルート基準。
+
+- **dataflow の yaml** — パスは 1 か所に書き、アンカーで使い回す:
+
+  ```yaml
+  - id: robot_control_manager
+    env:
+      ROBOT_CONFIG: &robot_config robot_config/rsarm_v0.json   # ここ 1 か所
+  - id: rsarm_controller
+    env:
+      ROBOT_CONFIG: *robot_config
+  ```
+
+  dora が起動しないもの (`path: dynamic` のノード、`data_viewer.py` / `web_monitor.py`) には、起動するシェルで
+  `ROBOT_CONFIG=robot_config/<robot>.json` を渡す。表示ツールは無くても動く (軸を番号で出す)。
+- **C++** — `robot_config::LoadFromFile(robot_config::ResolveConfigPath())` (`src/cpp/lib/robot_config.hpp`)。
+  検証・既定値・リミット (`"nan"`) の解釈はここだけにある。各ノードは dora に繋ぐ前に読むので、設定が不正なら
+  dataflow の起動そのものが失敗する。
+- **Python** — `robot_config_file.load()` (`src/python/lib/robot_config_file.py`)。場所を解決して `json.load`
+  するだけで、中身は解釈しない。ノードは必要な区画から、**ファイルに必ず書いてあるキー (上の表の「必須」) だけ**
+  を取る。省略できるキーの既定値、リミットの解釈は Python に書かない。「今効いている値」(ゲイン、指令位置、状態)
+  が要るときは設定を解釈せず、RCM が出している `motor_commands` / `rcm_status` を見る。
+- **dataflow なしで動くツール** (`mjmodel_converter.py`、`com_comp.py`、`realsense_box/calibrate*.py`、
+  `lib/il/selftest.py`) — ファイルを直接 `json.load` する。
+
+ノード間で設定が食い違った場合 (yaml のアンカーを使わずに別のファイルを渡したなど)、RCM は軸数の合わない入力を
+捨てるので、「ゼロ埋めで動く」ではなく「動かない」側に倒れる。
 
 ## 検証
 
-読むのは `src/cpp/lib/robot_config.cpp` の 1 か所 (Python に写しは無い)。
-
-- `device` / `lifecycle` / `axes`、軸ごとの `device` / `lifecycle` が無いファイルは **エラー**。セクションで区切る前の
-  古い形のファイルを、黙って既定値で読むことはしない。
-- `perception` 以外のセクションの **知らないキーはエラー** (綴り違いに気づける)。型の違う値もエラー。
-- 既定値は `robot_config::Normalize` だけが持つ。JSON のまま埋めるので、`"nan"` は文字列のまま残る。
+- `device.bus` / `device.motor` / `motion_task` の無いファイルは **エラー**。区切り方の違う古い形のファイルを、
+  黙って既定値で読むことはしない (旧形式との互換は持たない)。
+- **知らないキーはエラー** (綴り違いで設定が効かないまま動かさない)。型の違う値もエラー。中身を見ないのは
+  `device.camera` だけ。
+- 既定値を持つのは `src/cpp/lib/robot_config.cpp` の `NormalizeDom` だけ。
 
 キーを足すとき: `robot_config.{hpp,cpp}` (構造体、`NormalizeDom` の許可リストと既定値、`FromNormalized`)、
-この README、`robot_control_manager_test` の `DumpConfig` (記録は `--update` で取り直す)。
+この README、`robot_control_manager_test` の `DumpConfig` (記録は `--update` で取り直す)。Python だけが読むキーも、
+`device.camera` 以外は許可リストに足す。
 
 確認:
 
@@ -126,21 +203,3 @@ C++ は読まない (中身を検証せず、そのまま配る)。今あるの�
 src/cpp/node/robot_control_manager/build/robot_control_manager_test    # 4 本を読んだ結果が記録と一致するか
 cd src/cpp/lib && g++ -std=c++20 robot_config_test.cpp robot_config.cpp -o robot_config_test && ./robot_config_test
 ```
-
-## 配り方
-
-`ROBOT_CONFIG` (必須。既定のファイルは無い) を読むのは RCM だけ。RCM は dora に繋ぐ前に読み込みと検証を済ませ
-(不正なら dataflow の起動が失敗する)、既定値を埋めた JSON 全体を `robot_info` (UTF-8 の JSON を UInt8 の配列で)
-として起動直後と 1 秒ごとに出す。他のノードは yaml で `robot_info: robot_control_manager/robot_info` を繋ぎ、
-最初の 1 通を受け取ってから動き始める (2 通目以降は使わない。設定は起動中に変わらない)。
-
-| | 受け取り方 |
-|---|---|
-| C++ のノード | `init_dora_node()` の後に `ReceiveRobotConfig(node, "<名前>")` (`src/cpp/lib/robot_info.hpp`)。中で同じパーサ (`robot_config::Parse`) に通す |
-| Python のノード | `Node()` の後に `robot_info.wait(node, "<名前>")` (`src/python/lib/robot_info.py`)。dict から必要な値を取るだけ (既定値は埋まっている。検証も既定値も Python 側には書かない) |
-| 止まってはいけない GUI (`foctive_robot_gui` / `robot_web_gui`) | ループの中で受け取る。届くまで `/status` は 503、`/cmd` (緊急停止を含む) は通す |
-| dataflow の外から覗くツール (`data_viewer.py` / `web_monitor.py`) | `dora topic echo` で `robot_info` を読む。RCM のいない dataflow では軸を番号で出す |
-| dataflow なしで動くツール (`mjmodel_converter.py`、`com_comp.py`、`realsense_box/calibrate*.py`、`lib/il/selftest.py`) | ファイルを直接読む |
-
-RCM のいない dataflow では、DCM を含む全ノードが `robot_info` を待ったまま動かない (5 秒ごとにその旨を出す)。
-ノードを足すときは、yaml に `robot_info` の入力を繋ぐ (`env` に `ROBOT_CONFIG` は書かない)。

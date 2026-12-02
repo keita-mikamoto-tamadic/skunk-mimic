@@ -12,7 +12,7 @@
 
 // 取り付け回転の数学は lib/imu_mount.hpp (header-only)。
 // 旧実装にあった Euler レベルの Z+90° ハードコード補正は廃止 ——
-// robot_config の imu_mount_rpy_deg + SetMountRotation で指定する
+// robot_config の device.imu.mount_rpy_deg + SetMountRotation で指定する
 // (取り付けがロボット座標系と一致なら既定の恒等のまま)。
 
 SpresenseImu::SpresenseImu(const std::string& port, int baudrate)

@@ -9,7 +9,7 @@
 // 同じ順序で駆動して出力を確かめる。
 //
 // RCM が自分で指令を作る場面 (STOP の保持・READY の初期姿勢移動) の作り方は 2 通りで、
-// robot_config の rcm_motor_state で決まる:
+// robot_config の fixed_motor_state で決まる:
 //
 //   未指定 (モータ側プロファイル。mimic / moteus)
 //     STOP  = MotorState::STOP (ドライバの保持)
@@ -36,7 +36,7 @@ public:
     RcmReject HandleStateCommand(StateCommand cmd);
     void UpdateMotorStatus(const std::vector<AxisAct>& status);
     void UpdateRunCommand(const std::vector<AxisRef>& run_command);
-    // ff_torque (rcm_motor_state 指定時だけ使う)。±torque_limit でクランプして保持する
+    // ff_torque (fixed_motor_state 指定時だけ使う)。±torque_limit でクランプして保持する
     void UpdateFfTorque(const std::vector<AxisFeedforward>& ff_torque);
     // gain_command: RCM が指令を作る間のゲイン (kp / kd scale) を変える。config の値は既定値で、
     // これが上書きする。NaN のフィールドは変えない。受け付けるのは STOP・READY の移動完了後・RUN
@@ -70,9 +70,9 @@ private:
     void AdoptCommandedGains();
     // 指令のゲインを設定値にする (RCM が指令を作っている間、毎 tick)
     void ApplyGainSet();
-    void StepMotorProfiled(double dt);   // rcm_motor_state 未指定
-    void StepHostTrajectory(double dt);  // rcm_motor_state 指定
-    // rcm_motor_state 指定時: run_command を通してよいか。だめなら理由 (ログ用) を返す
+    void StepMotorProfiled(double dt);   // fixed_motor_state 未指定
+    void StepHostTrajectory(double dt);  // fixed_motor_state 指定
+    // fixed_motor_state 指定時: run_command を通してよいか。だめなら理由 (ログ用) を返す
     const char* CheckRunCommand(const std::vector<AxisRef>& run_command) const;
     bool FfFresh() const;
 
@@ -111,9 +111,9 @@ private:
     std::vector<double> kd_set_;
     bool gain_command_rejected_ = false;  // 直近に届いた gain_command を受け付けなかった
 
-    // rcm_motor_state 指定時 (RCM が軌道を持つ)
+    // fixed_motor_state 指定時 (RCM が軌道を持つ)
     bool host_trajectory_ = false;
-    MotorState rcm_motor_state_ = MotorState::OFF;
+    MotorState fixed_motor_state_ = MotorState::OFF;
     bool have_status_ = false;        // motor_status を 1 件でも受けた
     bool fault_active_ = false;       // 直近の motor_status にフォルト中の軸がある
     bool hold_pending_ = false;       // SERVO_ON 後、次の motor_status で保持位置を固定するのを待っている

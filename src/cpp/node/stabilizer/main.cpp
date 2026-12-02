@@ -1,7 +1,7 @@
 // src/cpp/node/stabilizer/main.cpp
 // バランス制御ノード: IMU + モーター状態から run_command を生成
 // state_status が RUN の時のみ制御計算＋送信
-// Controller 実装は robot_config の "controller" フィールドで選択
+// Controller 実装は robot_config の motion_task.controller.type で選択
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -13,14 +13,13 @@
 #include "../../lib/enum_def.hpp"
 #include "../../lib/robot_config.hpp"
 #include "../../lib/dora_helpers.hpp"
-#include "../../lib/robot_info.hpp"
 #include "controller.hpp"
 #include "angle_pid_controller.hpp"
 #include "lqr_controller.hpp"
 #include "body_state_ekf.hpp"
 
-// 設定は robot_control_manager が配る robot_info で受け取る (ROBOT_CONFIG は読まない)。
-// 入力 robot_info (kRobotInfo、lib/robot_info.hpp) を yaml で繋ぐこと。
+// config パスは環境変数 ROBOT_CONFIG で指定する (必須)。読むのは device.motor の軸、model.mjcf、
+// motion_task.controller。相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
 
 // 入出力ID
 constexpr const char* kInputMotorStatus  = "motor_status";
@@ -45,12 +44,18 @@ static std::unique_ptr<Controller> CreateController(
 }
 
 int main() {
+    // config は dora 接続前に読む (設定の誤りで dataflow の起動そのものを失敗させる)
+    RobotConfig config;
+    try {
+        config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
+    } catch (const std::exception& e) {
+        std::cerr << "config rejected: " << e.what() << std::endl;
+        return 1;
+    }
+
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
 
-    const auto received = ReceiveRobotConfig(node, "stabilizer");
-    if (!received.config) return received.exit_code;
-    const RobotConfig& config = *received.config;
     const size_t axis_count = config.axes.size();
     std::cout << config.robot_name
               << " (" << axis_count << " axes)" << std::endl;

@@ -1,8 +1,3 @@
-# ★ この dataflow は今は動きません (2026-12)。
-#   device_control_manager は robot_control_manager が配る robot_info (設定) を受け取ってから CAN を開くが、
-#   この dataflow には robot_control_manager がいない。動かすには flywheel_sysid を RCM 経由
-#   (run_command) に移す必要がある (未着手)。下は移す前の構成の記録。
-#
 # flywheel (リアクションホイール倒立振子) ホイール軸 SysID 用 dataflow (FOCTIVE, can0)
 #
 # flywheel_sysid(励起生成+記録) → motor_commands → device_control_manager → can0

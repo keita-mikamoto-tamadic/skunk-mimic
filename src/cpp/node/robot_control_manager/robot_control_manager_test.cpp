@@ -643,7 +643,7 @@ bool CheckGainCommand(RobotConfig config) {
 }
 
 // ---------------------------------------------------------------------------
-// rcm_motor_state 指定時 (RCM が軌道を持つ。rsarm_v0 = FOCTIVE / PURE_IMPEDANCE)
+// fixed_motor_state 指定時 (RCM が軌道を持つ。rsarm_v0 = FOCTIVE / PURE_IMPEDANCE)
 // ---------------------------------------------------------------------------
 
 constexpr double kArmDt = 0.002;  // rsarm の DCM tick
@@ -719,20 +719,20 @@ bool CheckArmValidation(const RobotConfig& arm) {
   ok &= Check(!ConfigureThrows(arm), "arm: rsarm config is accepted");
 
   auto no_mode = arm;
-  no_mode.rcm_motor_state.reset();
-  ok &= Check(ConfigureThrows(no_mode), "arm: foctive without rcm_motor_state is rejected");
+  no_mode.fixed_motor_state.reset();
+  ok &= Check(ConfigureThrows(no_mode), "arm: foctive without fixed_motor_state is rejected");
 
   auto moteus = arm;
   moteus.protocol = "moteus";
-  ok &= Check(ConfigureThrows(moteus), "arm: rcm_motor_state with moteus is rejected");
+  ok &= Check(ConfigureThrows(moteus), "arm: fixed_motor_state with moteus is rejected");
 
   auto other_mode = arm;
-  other_mode.rcm_motor_state = MotorState::POSITION_PD;
-  ok &= Check(ConfigureThrows(other_mode), "arm: rcm_motor_state other than PURE_IMPEDANCE is rejected");
+  other_mode.fixed_motor_state = MotorState::POSITION_PD;
+  ok &= Check(ConfigureThrows(other_mode), "arm: fixed_motor_state other than PURE_IMPEDANCE is rejected");
 
   auto with_hold = arm;
   with_hold.axes[0].ready_hold = ReadyHold{MotorState::VELOCITY, 0.0, 20.0};
-  ok &= Check(ConfigureThrows(with_hold), "arm: ready_hold with rcm_motor_state is rejected");
+  ok &= Check(ConfigureThrows(with_hold), "arm: ready_hold with fixed_motor_state is rejected");
 
   auto no_range = arm;
   no_range.axes[1].mech_lim_min = no_range.axes[1].mech_lim_max;
@@ -1116,7 +1116,7 @@ bool CheckArm(const RobotConfig& arm) {
   ok = CheckArmRun(arm) && ok;
   ok = CheckArmTimeout(arm) && ok;
   ok = CheckArmFaultAndTrip(arm) && ok;
-  if (ok) std::cout << "rsarm_v0: OK (rcm_motor_state checks)\n";
+  if (ok) std::cout << "rsarm_v0: OK (fixed_motor_state checks)\n";
   return ok;
 }
 
@@ -1155,8 +1155,8 @@ std::vector<std::string> DumpConfig(const RobotConfig& c) {
   out.push_back("protocol=" + c.protocol);
   out.push_back("comm_ch=" + join(c.comm_ch));
   out.push_back("interpolation_time=" + Num(c.interpolation_time));
-  out.push_back("rcm_motor_state=" +
-                (c.rcm_motor_state ? std::to_string(static_cast<int>(*c.rcm_motor_state))
+  out.push_back("fixed_motor_state=" +
+                (c.fixed_motor_state ? std::to_string(static_cast<int>(*c.fixed_motor_state))
                                    : std::string("none")));
   out.push_back("run_command_timeout=" + Num(c.run_command_timeout));
   out.push_back("controller=" + c.controller);
@@ -1274,7 +1274,7 @@ int main(int argc, char** argv) {
     ok = CheckGainCommand(config) && ok;
   }
 
-  // rcm_motor_state 指定時の経路 (rsarm)。記録ではなく個別の確認
+  // fixed_motor_state 指定時の経路 (rsarm)。記録ではなく個別の確認
   ok = CheckArm(robot_config::LoadFromFile(
            (RepoRoot() / "robot_config" / "rsarm_v0.json").string())) && ok;
 

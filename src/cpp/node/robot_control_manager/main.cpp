@@ -12,30 +12,24 @@
 #include "../../lib/robot_config.hpp"
 #include "../../lib/fault_evaluator.hpp"
 #include "../../lib/dora_helpers.hpp"
-#include "../../lib/robot_info.hpp"
 
 // RCM は RT 化しない (試して戻した): proc は安定するが wait (motor_status の
 // 配送待ち 4〜7ms) は縮まず制御遅延は変わらない一方、RT 優先度が daemon の
 // 配送スレッドを追い出して CAN 周期側を遅らせる要因にしかならないため。
 //
-// robot_config を読むのはこのノードだけ。config パスは環境変数 ROBOT_CONFIG で指定する (必須)。
-// 相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
-// 読んだ設定 (既定値を埋めた JSON 全体) は robot_info として起動直後と 1 秒ごとに配り、
-// 他のノードはそれを受け取ってから動き始める (dora には後から繋いだ相手へ最後の値を渡す
-// 仕組みが無く、dataflow の外のツールも読むので、定期的に出す)。
+// config パスは環境変数 ROBOT_CONFIG で指定する (必須。dataflow の yaml で、設定を読む他のノードと
+// 同じパスを渡す)。相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
 
 // 入出力ID
 constexpr const char* kInputStateCommand  = "state_command";
 constexpr const char* kInputWatchdog      = "watchdog";
 constexpr const char* kInputMotorStatus   = "motor_status";
 constexpr const char* kInputRunCommand    = "run_command";
-constexpr const char* kInputFfTorque      = "ff_torque";    // AxisFeedforward[] (rcm_motor_state 指定時)
+constexpr const char* kInputFfTorque      = "ff_torque";    // AxisFeedforward[] (fixed_motor_state 指定時)
 constexpr const char* kInputGainCommand   = "gain_command"; // AxisGain[] (RCM が作る指令のゲインを変える)
-constexpr const char* kInputRobotInfoTick = "robot_info_tick"; // robot_info を出し直すタイマー (1 秒)
 constexpr const char* kOutputMotorCommands  = "motor_commands";
 constexpr const char* kOutputStateStatus    = "state_status";
 constexpr const char* kOutputRcmStatus      = "rcm_status";   // RcmStatus (state_status の詳細版)
-// 出力 robot_info (kRobotInfo、lib/robot_info.hpp): 設定の JSON
 
 
 static const char* StateName(State s) {
@@ -51,13 +45,11 @@ static const char* StateName(State s) {
 int main() {
     // 設定の読み込みと検証は dora に繋ぐ前に行う。不正なら (ファイルが無い、形が違う、RCM の
     // 前提を満たさない = 例: 車輪に ready_hold が無い) ここで終了し、dataflow の起動そのものが
-    // 失敗する (他のノードが robot_info を待ち続ける状態にしない)。
-    std::string robot_info;   // 既定値を埋めた JSON (他のノードへ配る)
+    // 失敗する。
     RobotConfig config;
     RobotControlManager sm;
     try {
-        robot_info = robot_config::LoadNormalized(robot_config::ResolveConfigPath());
-        config = robot_config::Parse(robot_info);
+        config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
         sm.Configure(config, MakeFaultEvaluator(config.protocol));
     } catch (const std::exception& e) {
         std::cerr << "config rejected: " << e.what() << std::endl;
@@ -69,7 +61,6 @@ int main() {
 
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
-    SendText(node, kRobotInfo, robot_info);
 
     // Step() に渡す dt = 前の motor_status からの実経過時間。DCM の tick (mimic 3 ms /
     // rsarm 2 ms) を仮定しないので、READY の所要時間は tick によらず interpolation_time になる。
@@ -109,7 +100,7 @@ int main() {
         if (size_mismatch_count++ % 1000 == 0) {
             std::cerr << "dropped " << id << ": size " << got << " B, expected "
                       << expected << " B (" << sm.GetAxisCount()
-                      << " axes) — 送信側の軸数がこの設定と違う?" << std::endl;
+                      << " axes) — ROBOT_CONFIG が送信側と違う?" << std::endl;
         }
     };
 
@@ -259,9 +250,6 @@ int main() {
                     ZeroCopySendStruct(node, kOutputStateStatus, sm.GetState());
                 }
                 publish_rcm_status();
-            }
-            else if (id == kInputRobotInfoTick) {
-                SendText(node, kRobotInfo, robot_info);
             }
             else if (id == kInputWatchdog) {
                 // ウォッチドッグ: 前回の watchdog 以降 motor_status が途絶えていたら OFF

@@ -43,7 +43,7 @@ PC = ブラウザで操作・表示するだけ (PC 側に dora は不要)。
 - **シリアルの権限**: imu_node を動かすユーザーが `dialout` グループに属していること
   (`sudo usermod -aG dialout <user>` → 再ログインで有効)。無いと imu_node が
   `Permission denied` で IMU なし続行になり **imu_data が全ゼロ**になる
-- IMU の取り付け回転は robot_config の `imu.mount_rpy_deg` (v2_5 は [180,0,0] =
+- IMU の取り付け回転は robot_config の `device.imu.mount_rpy_deg` (v2_5 は [180,0,0] =
   X 軸周り 180°、実機確認済み)。取り付きを変えたら json のこの 1 行を更新
   (dataflow 再起動で反映、リビルド不要)
 
@@ -73,11 +73,11 @@ dora start dora_dataflow/dataflow_mimic.yaml
 
 # 4) 操作 GUI (別ターミナル)。dynamic node が attach するまで dataflow は開始バリアで待つ
 cd src/python
-uv run robot_web_gui/robot_web_gui.py
+ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
 
 # 5) 生データ表示 (別ターミナル、任意。dataflow 非依存の pull 型なので手順に影響しない)
 cd src/python
-python3 data_viewer.py
+ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
 ```
 
 ## 2. PC 側
@@ -86,7 +86,7 @@ python3 data_viewer.py
 
 - 操作: **http://192.168.1.9:8766/** (robot_web_gui)
 - 表示 (任意): web_monitor を PC で動かすなら
-  `DORA_COORDINATOR_ADDR=192.168.1.9 python3 tools/gui/web_monitor.py`
+  `DORA_COORDINATOR_ADDR=192.168.1.9 ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 tools/gui/web_monitor.py`
   → **http://localhost:8765/**
 
 ## 3. ブラウザでの運転手順

@@ -30,9 +30,29 @@ def repo_path(rel: str) -> Path:
     return p if p.is_absolute() else REPO / p
 
 
-def load_realsense_cfg(robot_config: str) -> dict:
-    """robot_config の perception.realsense (無ければ {})。"""
-    return json.loads(repo_path(robot_config).read_text()).get("perception", {}).get("realsense", {})
+# 箱の位置推定とキャリブが robot_config から使う値: 名前 → robot_config の中の場所 (どれもリポジトリルート相対のパス)
+CFG_WHERE = {
+    "cube_config": "motion_task.cube_config",          # 対象物 (aprilcube) の定義
+    "calib_points": "device.camera.calib_points",      # キャリブ点の CSV
+    "extrinsic": "device.camera.extrinsic",            # カメラの外部パラメータ (calibrate.py が書く)
+}
+
+
+def box_cfg(config: dict) -> dict:
+    """robot_config (dict) から CFG_WHERE の値を集める。書かれていないものは入らない。"""
+    found = {}
+    for name, where in CFG_WHERE.items():
+        value = config
+        for key in where.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if value is not None:
+            found[name] = value
+    return found
+
+
+def load_box_cfg(robot_config: str) -> dict:
+    """robot_config のファイル (パス) → box_cfg。dataflow の外で動くキャリブ用。"""
+    return box_cfg(json.loads(repo_path(robot_config).read_text()))
 
 
 def cube_edge_m(cube_config: Path) -> float:

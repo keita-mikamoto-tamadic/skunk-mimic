@@ -50,7 +50,7 @@ static_assert(offsetof(AxisAct, fault) == 40, "AxisAct.fault offset mismatch vs 
 static_assert(offsetof(AxisAct, mode) == 41, "AxisAct.mode offset mismatch vs axis_data.json");
 static_assert(offsetof(AxisAct, silent_ticks) == 42, "AxisAct.silent_ticks offset mismatch vs axis_data.json");
 
-// モデルを持つノード → robot_control_manager: 軸ごとのフィードフォワードトルク (ff_torque、軸数ぶんの配列)。重力補償など。RCM は robot_config に rcm_motor_state があるとき、自分で指令を作っている間 (STOP・READY・RUN で最初の run_command が届くまで) これを AxisRef.ref_val_2 に入れる。RUN でパススルー中は足さない (run_command が自分で持つ)。RCM は ±torque_limit でクランプし、途絶えたら最後の値を使い続ける
+// モデルを持つノード → robot_control_manager: 軸ごとのフィードフォワードトルク (ff_torque、軸数ぶんの配列)。重力補償など。RCM は robot_config に fixed_motor_state があるとき、自分で指令を作っている間 (STOP・READY・RUN で最初の run_command が届くまで) これを AxisRef.ref_val_2 に入れる。RUN でパススルー中は足さない (run_command が自分で持つ)。RCM は ±torque_limit でクランプし、途絶えたら最後の値を使い続ける
 struct AxisFeedforward {
     double torque;  // FF トルク [Nm]
 };

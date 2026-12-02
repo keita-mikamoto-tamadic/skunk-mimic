@@ -4,21 +4,25 @@
 #include "../../lib/robot_config.hpp"
 #include "../../lib/shm_data_format.hpp"
 #include "../../lib/dora_helpers.hpp"
-#include "../../lib/robot_info.hpp"
 #include <iostream>
 
 static constexpr const char* kOutputImuData = "raw_imu";
 
 int main() {
+    // 取り付け回転を config (device.imu.mount_rpy_deg) から取る。ROBOT_CONFIG (必須) のファイルを読む。
+    // 読めないときは動かさない (取り付けの向きが違うまま姿勢を出すと、倒立制御が逆向きに効く)
+    std::array<double, 3> mount_rpy{0.0, 0.0, 0.0};
+    try {
+        const auto config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
+        mount_rpy = config.imu_mount_rpy_deg;
+        std::cout << config.robot_name << std::endl;
+    } catch (const std::exception& e) {
+        std::cerr << "config rejected: " << e.what() << std::endl;
+        return 1;
+    }
+
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
-
-    // 取り付け回転 (imu.mount_rpy_deg) は robot_control_manager が配る設定から取る。
-    // 届くまで待つ (入力 robot_info を yaml で繋ぐこと)
-    const auto received = ReceiveRobotConfig(node, "imu_node");
-    if (!received.config) return received.exit_code;
-    const std::array<double, 3> mount_rpy = received.config->imu_mount_rpy_deg;
-    std::cout << received.config->robot_name << std::endl;
 
     // IMU 初期化
     SpresenseImu imu("/dev/ttyUSB0", 921600);

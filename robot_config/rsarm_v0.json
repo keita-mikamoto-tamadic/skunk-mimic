@@ -1,41 +1,38 @@
 {
   "robot_name": "rsarm_v0",
-  "device": {"transport": "socketcan", "protocol": "foctive", "comm_ch": ["can0"]},
-  "lifecycle": {"interpolation_time": 3.0, "rcm_motor_state": "PURE_IMPEDANCE", "run_command_timeout": 0.1},
-  "controller": {
-    "model_urdf": "robot_file/rsarm_v0/rsarm.urdf",
-    "grav_scale": 0.8,
-    "keepout_boxes": [
-      {"name": "table_post", "center": [0.0, 0.083, -0.133], "size": [0.06, 0.03, 0.32]}
-    ]
-  },
-  "perception": {
-    "realsense": {
-      "cube_config": "robot_file/target_cube/config.json",
+  "device": {
+    "bus": {"transport": "socketcan", "comm_ch": ["can0"]},
+    "motor": {
+      "protocol": "foctive",
+      "fixed_motor_state": "PURE_IMPEDANCE",
+      "axes": [
+        {"name": "shoulder_pitch", "device_id": 1, "comm_ch": 0, "motdir": 1,
+         "initial_position": -0.051, "mech_lim_max": 1.745329, "mech_lim_min": -2.356194,
+         "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 0.8, "kd_scale": 0.8},
+        {"name": "shoulder_roll", "device_id": 2, "comm_ch": 0, "motdir": 1,
+         "initial_position": 0.0, "mech_lim_max": 0.349066, "mech_lim_min": -1.919862,
+         "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 0.8, "kd_scale": 0.8},
+        {"name": "shoulder_yaw", "device_id": 3, "comm_ch": 0, "motdir": 1,
+         "initial_position": 0.0, "mech_lim_max": 2.70526, "mech_lim_min": -2.70526,
+         "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 1.3, "kd_scale": 0.8},
+        {"name": "elbow_pitch", "device_id": 4, "comm_ch": 0, "motdir": 1,
+         "initial_position": -1.182, "mech_lim_max": 0.610865, "mech_lim_min": -2.530727,
+         "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 1.3, "kd_scale": 0.8}
+      ]
+    },
+    "camera": {
       "calib_points": "robot_file/table_coordinate.csv",
       "extrinsic": "robot_file/rsarm_v0/camera_extrinsic.json"
     }
   },
-  "axes": [
-    {"name": "shoulder_pitch",
-     "device":    {"device_id": 1, "comm_ch": 0, "motdir": 1},
-     "lifecycle": {"initial_position": -0.051, "mech_lim_max": 1.745329, "mech_lim_min": -2.356194,
-                   "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 0.8,
-                   "kd_scale": 0.8}},
-    {"name": "shoulder_roll",
-     "device":    {"device_id": 2, "comm_ch": 0, "motdir": 1},
-     "lifecycle": {"initial_position": 0.0, "mech_lim_max": 0.349066, "mech_lim_min": -1.919862,
-                   "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 0.8,
-                   "kd_scale": 0.8}},
-    {"name": "shoulder_yaw",
-     "device":    {"device_id": 3, "comm_ch": 0, "motdir": 1},
-     "lifecycle": {"initial_position": 0.0, "mech_lim_max": 2.705260, "mech_lim_min": -2.705260,
-                   "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 1.3,
-                   "kd_scale": 0.8}},
-    {"name": "elbow_pitch",
-     "device":    {"device_id": 4, "comm_ch": 0, "motdir": 1},
-     "lifecycle": {"initial_position": -1.182, "mech_lim_max": 0.610865, "mech_lim_min": -2.530727,
-                   "velocity_limit": 20.0, "accel_limit": 500.0, "torque_limit": 5.0, "kp_scale": 1.3,
-                   "kd_scale": 0.8}}
-  ]
+  "model": {"urdf": "robot_file/rsarm_v0/rsarm.urdf"},
+  "motion_task": {
+    "interpolation_time": 3.0,
+    "run_command_timeout": 0.1,
+    "grav_scale": 0.8,
+    "keepout_boxes": [
+      {"name": "table_post", "center": [0.0, 0.083, -0.133], "size": [0.06, 0.03, 0.32]}
+    ],
+    "cube_config": "robot_file/target_cube/config.json"
+  }
 }

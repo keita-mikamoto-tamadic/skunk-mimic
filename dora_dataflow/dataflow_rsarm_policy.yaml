@@ -21,24 +21,22 @@ _unstable_debug:
 nodes:
 
   # 状態 (OFF / STOP / READY / RUN) と安全ゲート。モータへの指令 (motor_commands) を出すのはこのノードだけ。
-  # STOP の保持と READY の初期姿勢移動はここが作り (rsarm_v0.json の rcm_motor_state: PURE_IMPEDANCE)、
+  # STOP の保持と READY の初期姿勢移動はここが作り (rsarm_v0.json の fixed_motor_state: PURE_IMPEDANCE)、
   # RUN 中は rsarm_controller の run_command を通す (位置は機械リミットに収める)。
   # watchdog 入力 (motor_status 途絶 → SERVO_OFF) は繋がない: 配送のゆらぎで誤って落ちるとアームが脱力する。
   # CAN の途絶は DCM が fault 255 で知らせ、RCM が OFF に落とす
   - id: robot_control_manager
     path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
     env:
-      ROBOT_CONFIG: robot_config/rsarm_v0.json
+      # robot_config のパスはここ 1 か所 (設定を読む他のノードは *robot_config で同じ値を受け取る)
+      ROBOT_CONFIG: &robot_config robot_config/rsarm_v0.json
     inputs:
-      # robot_info (設定の JSON) を出し直すタイマー。他のノードは最初の 1 通を受け取ってから動く
-      robot_info_tick: dora/timer/millis/1000
       state_command: foctive_robot_gui/state_command
       motor_status: device_control_manager/motor_status
       run_command: rsarm_controller/run_command
       ff_torque: rsarm_controller/ff_torque          # 重力補償 (STOP / READY 中に足す)
       gain_command: foctive_robot_gui/gain_command   # STOP / READY 中の kp/kd scale
     outputs:
-      - robot_info   # robot_config の JSON (既定値を埋めたもの)。ROBOT_CONFIG を読むのはこのノードだけ
       - motor_commands
       - state_status
       - rcm_status   # RcmStatus: READY 進捗・受理しなかった理由・停止理由
@@ -47,8 +45,9 @@ nodes:
   # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       motor_status: device_control_manager/motor_status
       state_status: robot_control_manager/state_status
       motor_commands:                 # RCM が出している指令 (RUN に入るときの位置・ゲイン、重力補償の基準)
@@ -70,8 +69,9 @@ nodes:
     # CAN 制御ループを CPU1 に隔離 (dora が pre_exec で全スレッドに適用)。
     # SCHED_FIFO は DCM 自身がメインスレッドにだけ付ける (init 後)。dataflow_mimic.yaml と同じ
     cpu_affinity: [1]
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick: dora/timer/millis/2
       motor_commands: robot_control_manager/motor_commands
     outputs:
@@ -87,8 +87,9 @@ nodes:
   - id: foctive_robot_gui
     path: ../src/python/run_node.bash
     args: foctive_robot_gui/foctive_robot_gui.py
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       rcm_status: robot_control_manager/rcm_status
       arm_status: rsarm_controller/arm_status
       motor_status:
@@ -106,8 +107,9 @@ nodes:
   - id: rsarm_web_input
     path: ../src/python/run_node.bash
     args: rsarm_web_input/rsarm_web_input.py
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
       motor_status: device_control_manager/motor_status
@@ -138,8 +140,9 @@ nodes:
   - id: realsense_box
     path: ../src/python/run_node.bash
     args: realsense_box/realsense_box.py
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick: dora/timer/millis/33
       image:
         source: realsense_camera/image
@@ -152,8 +155,9 @@ nodes:
   - id: rsarm_policy
     path: ../src/python/run_node.bash
     args: rsarm_policy/rsarm_policy.py
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick:                           # 方策の周期 = デモの 50 Hz (rsarm_controller の RSARM_POLICY_DT と同じ値)
         source: dora/timer/millis/20
         queue_size: 1

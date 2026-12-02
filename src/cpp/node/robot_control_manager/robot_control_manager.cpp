@@ -9,7 +9,7 @@ namespace {
 // |torque| >= torque_limit がこの tick 数続いたら「トルクリミットに当たった」とみなす
 constexpr int kTorqueLimitThreshold = 100;
 
-// rcm_motor_state 指定時: RUN で最初に通す run_command の位置が、RCM が保持している
+// fixed_motor_state 指定時: RUN で最初に通す run_command の位置が、RCM が保持している
 // 指令位置からこれより離れていたら通さない [rad]。PURE_IMPEDANCE はモータ側に
 // プロファイルが無く、位置指令の飛びがそのままトルクになるため。
 // run_command を出すノードは RUN に入ったら RCM の motor_commands の位置から始めること。
@@ -27,23 +27,23 @@ constexpr double kGainScaleMax = 2.0;
 
 // RCM がこの config で安全に動けるかを起動時に確かめる。満たさなければ例外。
 void ValidateConfig(const RobotConfig& config) {
-    const bool host = config.rcm_motor_state.has_value();
+    const bool host = config.fixed_motor_state.has_value();
     const std::string who = "robot_control_manager: ";
 
     if (config.protocol == "foctive" && !host) {
         // FOCTIVE ドライバは MotorState::STOP を idle (脱力) として送る。保持にならない
         throw std::runtime_error(
-            who + "protocol \"foctive\" needs \"rcm_motor_state\" (e.g. \"PURE_IMPEDANCE\"): "
+            who + "protocol \"foctive\" needs \"fixed_motor_state\" (e.g. \"PURE_IMPEDANCE\"): "
             "the FOCTIVE driver sends MotorState::STOP as idle, so STOP would not hold");
     }
     if (config.protocol == "moteus" && host) {
         // moteus 変換は PURE_IMPEDANCE などを電流カットにする
         throw std::runtime_error(
-            who + "\"rcm_motor_state\" is not supported with protocol \"moteus\"");
+            who + "\"fixed_motor_state\" is not supported with protocol \"moteus\"");
     }
-    if (host && *config.rcm_motor_state != MotorState::PURE_IMPEDANCE) {
+    if (host && *config.fixed_motor_state != MotorState::PURE_IMPEDANCE) {
         throw std::runtime_error(
-            who + "\"rcm_motor_state\" must be \"PURE_IMPEDANCE\" (the only supported value)");
+            who + "\"fixed_motor_state\" must be \"PURE_IMPEDANCE\" (the only supported value)");
     }
 
     for (const auto& ax : config.axes) {
@@ -51,7 +51,7 @@ void ValidateConfig(const RobotConfig& config) {
             if (ax.ready_hold) {
                 throw std::runtime_error(
                     who + "axis '" + ax.name + "': \"ready_hold\" cannot be used with "
-                    "\"rcm_motor_state\" (every axis must use the one MotorState)");
+                    "\"fixed_motor_state\" (every axis must use the one MotorState)");
             }
             // RUN の位置指令をこの範囲に収めるので、範囲として成立していること
             if (!(ax.mech_lim_min < ax.mech_lim_max) ||
@@ -106,8 +106,8 @@ void RobotControlManager::Configure(
     fault_evaluator_ = std::move(fault_evaluator);
     start_positions_.resize(config.axes.size(), 0.0);
     torque_limit_count_.resize(config.axes.size(), 0);
-    host_trajectory_ = config.rcm_motor_state.has_value();
-    if (host_trajectory_) rcm_motor_state_ = *config.rcm_motor_state;
+    host_trajectory_ = config.fixed_motor_state.has_value();
+    if (host_trajectory_) fixed_motor_state_ = *config.fixed_motor_state;
     ff_torque_.assign(config.axes.size(), 0.0);
     kp_set_.resize(config.axes.size());
     kd_set_.resize(config.axes.size());
@@ -199,7 +199,7 @@ RcmReject RobotControlManager::ApplyStateCommand(StateCommand cmd) {
                 // SERVO_ON 直後でまだ保持位置を固定していなければ、OFF のまま待ち続ける
                 if (!hold_pending_) {
                     for (size_t i = 0; i < commands_.size(); i++) {
-                        commands_[i].motor_state = rcm_motor_state_;
+                        commands_[i].motor_state = fixed_motor_state_;
                         commands_[i].ref_val_1 = 0.0;  // 止まって保持: 速度参照 0
                     }
                     AdoptCommandedGains();
@@ -226,7 +226,7 @@ RcmReject RobotControlManager::ApplyStateCommand(StateCommand cmd) {
                 for (size_t i = 0; i < commands_.size(); i++) {
                     // 実測ではなく保持中の指令位置から始める (指令が連続する)
                     start_positions_[i] = commands_[i].ref_val;
-                    commands_[i].motor_state = rcm_motor_state_;
+                    commands_[i].motor_state = fixed_motor_state_;
                     commands_[i].kp_scale = config_.axes[i].kp_scale;
                     commands_[i].kv_scale = config_.axes[i].kd_scale;
                 }
@@ -301,7 +301,7 @@ void RobotControlManager::UpdateMotorStatus(const std::vector<AxisAct>& status) 
     // トルクリミット連続ヒット監視（軸ごと）
     // 既定方式: その軸の指令を OFF にするが、RUN 中は直後の Step() が run_command で
     //   上書きするので実際には OFF にならない (STOP / READY では次の状態遷移まで OFF のまま)。
-    // rcm_motor_state 指定時: どの状態でも OFF にしない (アームの 1 軸だけ脱力させない)。
+    // fixed_motor_state 指定時: どの状態でも OFF にしない (アームの 1 軸だけ脱力させない)。
     // どこまで止めるかは未決で、まず trip_mask (RcmStatus) で発生を見えるようにしている。
     for (size_t i = 0; i < axes_status_.size(); i++) {
         if (std::abs(axes_status_[i].torque) >= config_.axes[i].torque_limit) {
@@ -324,13 +324,13 @@ void RobotControlManager::UpdateMotorStatus(const std::vector<AxisAct>& status) 
         }
     }
 
-    // rcm_motor_state 指定時: SERVO_ON の後に届いた最初の実測位置を保持位置にしてサーボを入れる
+    // fixed_motor_state 指定時: SERVO_ON の後に届いた最初の実測位置を保持位置にしてサーボを入れる
     if (host_trajectory_ && state_ == State::STOP && hold_pending_) {
         bool finite = true;
         for (const auto& s : axes_status_) finite = finite && std::isfinite(s.position);
         if (finite) {
             for (size_t i = 0; i < commands_.size(); i++) {
-                commands_[i].motor_state = rcm_motor_state_;
+                commands_[i].motor_state = fixed_motor_state_;
                 commands_[i].ref_val = axes_status_[i].position;
                 commands_[i].ref_val_1 = 0.0;
             }
@@ -346,7 +346,7 @@ const char* RobotControlManager::CheckRunCommand(
         const auto& ref = run_command[i];
         // FOCTIVE は制御モードを切り替えないまま新しいフレームの値を取り込むので、
         // 違う MotorState の指令は「無視」ではなく別の意味の指令として効いてしまう
-        if (ref.motor_state != rcm_motor_state_) return "motor_state differs from rcm_motor_state";
+        if (ref.motor_state != fixed_motor_state_) return "motor_state differs from fixed_motor_state";
         if (!std::isfinite(ref.ref_val) || !std::isfinite(ref.ref_val_1) ||
             !std::isfinite(ref.ref_val_2) || !std::isfinite(ref.kp_scale) ||
             !std::isfinite(ref.kv_scale)) {
@@ -541,7 +541,7 @@ void RobotControlManager::Step(double dt) {
     }
 }
 
-// rcm_motor_state 未指定: モータ側のプロファイルに任せる (mimic / moteus)
+// fixed_motor_state 未指定: モータ側のプロファイルに任せる (mimic / moteus)
 void RobotControlManager::StepMotorProfiled(double dt) {
     const auto& axes = config_.axes;
 
@@ -619,7 +619,7 @@ void RobotControlManager::StepMotorProfiled(double dt) {
     }
 }
 
-// rcm_motor_state 指定: RCM が軌道を持つ (rsarm / FOCTIVE の PURE_IMPEDANCE)。
+// fixed_motor_state 指定: RCM が軌道を持つ (rsarm / FOCTIVE の PURE_IMPEDANCE)。
 // サーボが入っている間、commands_[i].ref_val は常に「今の指令位置」で、状態が変わっても連続する。
 void RobotControlManager::StepHostTrajectory(double dt) {
     const auto& axes = config_.axes;

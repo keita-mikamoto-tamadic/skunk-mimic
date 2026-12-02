@@ -46,8 +46,8 @@ class RcmReject(IntEnum):
     NONE = 0
     WRONG_STATE = 1      # 今の状態では受け付けないコマンド
     READY_NOT_DONE = 2   # RUN: READY の初期姿勢移動が終わっていない
-    NO_MOTOR_STATUS = 3  # SERVO_ON / READY: 保持位置にする motor_status がまだ無い (rcm_motor_state 指定時)
-    FAULT_ACTIVE = 4     # SERVO_ON: フォルト中の軸がある (rcm_motor_state 指定時)
+    NO_MOTOR_STATUS = 3  # SERVO_ON / READY: 保持位置にする motor_status がまだ無い (fixed_motor_state 指定時)
+    FAULT_ACTIVE = 4     # SERVO_ON: フォルト中の軸がある (fixed_motor_state 指定時)
 
 
 class RcmCause(IntEnum):
@@ -62,7 +62,7 @@ class RcmFlag(IntFlag):
     """RcmStatus.flags のビット (enum_def.hpp の rcm_flag)。"""
     # RUN で run_command をパススルー中。RUN なのに 0 = まだ届いておらず READY 最終姿勢を保持
     PASS_THROUGH = 1 << 0
-    # 以下は robot_config に rcm_motor_state があるときだけ立つ
+    # 以下は robot_config に fixed_motor_state があるときだけ立つ
     FF_FRESH = 1 << 1              # ff_torque が届いている (0 = 未受信か途絶)
     RUN_COMMAND_REJECTED = 1 << 2  # 直近に届いた run_command を通さなかった
     HOLD_PENDING = 1 << 3          # SERVO_ON 受理後、保持位置にする motor_status を待っている

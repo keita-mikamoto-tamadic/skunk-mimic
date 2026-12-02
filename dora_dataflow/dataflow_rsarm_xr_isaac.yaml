@@ -21,16 +21,14 @@ nodes:
   - id: robot_control_manager
     path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
     env:
-      ROBOT_CONFIG: robot_config/rsarm_v0.json
+      # robot_config のパスはここ 1 か所 (設定を読む他のノードは *robot_config で同じ値を受け取る)
+      ROBOT_CONFIG: &robot_config robot_config/rsarm_v0.json
     inputs:
-      # robot_info (設定の JSON) を出し直すタイマー。他のノードは最初の 1 通を受け取ってから動く
-      robot_info_tick: dora/timer/millis/1000
       state_command: auto_run/state_command
       motor_status: isaac_sim/motor_status
       run_command: rsarm_controller/run_command
       ff_torque: rsarm_controller/ff_torque
     outputs:
-      - robot_info   # robot_config の JSON (既定値を埋めたもの)。ROBOT_CONFIG を読むのはこのノードだけ
       - motor_commands
       - state_status
       - rcm_status
@@ -48,8 +46,9 @@ nodes:
   # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       motor_status: isaac_sim/motor_status
       state_status: robot_control_manager/state_status
       motor_commands:                 # RCM が出している指令 (RUN に入るときの位置・ゲイン、重力補償の基準)
@@ -85,8 +84,9 @@ nodes:
   - id: rsarm_web_input
     path: ../src/python/run_node.bash
     args: rsarm_web_input/rsarm_web_input.py
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       tick: dora/timer/millis/20
       tcp_state: rsarm_controller/tcp_state
       motor_status: isaac_sim/motor_status

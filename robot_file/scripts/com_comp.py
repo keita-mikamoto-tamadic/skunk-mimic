@@ -84,7 +84,7 @@ class BalanceModel:
         # hip/knee の関節 (robot_config の軸名 = joint 名)
         if rc is None:
             sys.exit("error: robot_config required (hip_pitch_*/knee_* axes and initial_position)")
-        names = {a["name"] for a in rc["axes"]}
+        names = {a["name"] for a in rc["device"]["motor"]["axes"]}
         need = {"hip_pitch_r", "knee_r", "hip_pitch_l", "knee_l"}
         if not need <= names:
             sys.exit(f"error: robot_config must have axes {sorted(need)}")
@@ -94,7 +94,7 @@ class BalanceModel:
             if j < 0:
                 sys.exit(f"error: joint '{n}' not in the model (converter names joints after robot_config axes)")
             self.qadr[n] = m.jnt_qposadr[j]
-        init = {a["name"]: float(a["lifecycle"]["initial_position"]) for a in rc["axes"]}
+        init = {a["name"]: float(a["initial_position"]) for a in rc["device"]["motor"]["axes"]}
         self.hip0, self.knee0 = init["hip_pitch_r"], init["knee_r"]
         self.ipos0 = m.body_ipos.copy()
 

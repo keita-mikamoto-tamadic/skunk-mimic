@@ -64,7 +64,7 @@ enum class RcmReject : uint8_t {
     NONE = 0,            // 受理
     WRONG_STATE = 1,     // 今の状態では受け付けないコマンド (未知のコマンド値を含む)
     READY_NOT_DONE = 2,  // RUN: READY の初期姿勢移動が終わっていない
-    // 以下は robot_config に rcm_motor_state があるとき (RCM が保持位置を実測から取る) だけ
+    // 以下は robot_config に fixed_motor_state があるとき (RCM が保持位置を実測から取る) だけ
     NO_MOTOR_STATUS = 3, // SERVO_ON: motor_status を一度も受けていない /
                          // READY: SERVO_ON の後まだ motor_status が来ておらず保持位置が無い
     FAULT_ACTIVE = 4     // SERVO_ON: フォルト中の軸がある
@@ -83,7 +83,7 @@ namespace rcm_flag {
     // RUN で run_command をパススルー中。RUN なのに 0 = この RUN に入ってから
     // run_command がまだ届いておらず、READY の最終姿勢を保持している
     constexpr uint8_t kPassThrough = 1 << 0;
-    // 以下は robot_config に rcm_motor_state があるときだけ立つ
+    // 以下は robot_config に fixed_motor_state があるときだけ立つ
     // ff_torque が届いている (直近 0.1 s 以内)。0 = 未受信か途絶 (途絶時は最後の値を使い続ける)
     constexpr uint8_t kFfFresh = 1 << 1;
     // 直近に届いた run_command を通さなかった (MotorState 違い・非有限値・RUN 最初の位置が

@@ -81,7 +81,7 @@ private:
     double drive_yaw_ = 0.0;       // 左右ホイールへの差動 [rad/s] (右旋回が正のつもり)
     std::vector<AxisRef> run_command_;
 
-    // 姿勢 (重心高さ) 変更。posture_ik_ が読めていれば有効 (robot_config の model_mjcf が必要。
+    // 姿勢 (重心高さ) 変更。posture_ik_ が読めていれば有効 (robot_config の model.mjcf が必要。
     // MJCF の joint 名は軸名と同じ)。無効なら hip/knee は従来どおり initial_position 固定
     bool posture_enabled_ = false;
     PostureIk posture_ik_;

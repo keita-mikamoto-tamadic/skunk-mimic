@@ -29,9 +29,7 @@
   DORA_TOPIC             購読トピック (既定 device_control_manager/motor_status)
   DORA_DATAFLOW          固定したい時の dataflow 名/UUID (既定: 実行中を自動発見)
   DORA_BIN               dora 実行ファイルパス (既定: PATH か ~/dora/target/release/dora)
-
-軸名と CAN ID は、robot_control_manager が配る robot_info (robot_config の JSON) を読んで出す
-(ROBOT_CONFIG の指定は要らない)。RCM のいない dataflow では番号 (#0, #1, ...) で出す。
+  ROBOT_CONFIG           軸名/CAN ID 表示用 (任意、相対パスはリポジトリルート基準)。無ければ番号で出す
 """
 
 import json
@@ -39,14 +37,13 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import time
 
 # --- lib (axis_data.json 正本から自動生成) を import パスに追加 -----------------
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 sys.path.insert(0, os.path.join(PROJECT_ROOT, "src", "python"))
-from lib import robot_info  # noqa: E402
+from lib import robot_config_file  # noqa: E402
 from lib.axis_data_format import AXIS_ACT_SIZE, unpack_axis_act  # noqa: E402
 from lib.webgui import Broadcaster, GuiHandler, serve  # noqa: E402  共通デザインとサーバの土台
 
@@ -66,10 +63,15 @@ def find_dora():
 
 DORA = find_dora()
 
-# 軸名/CAN ID (JSON に載せるためだけに使う)。robot_info_loop が dataflow から読んで入れる
-ROBOT_INFO_TOPIC = "robot_control_manager/robot_info"
-ROBOT_INFO_RETRY_S = 3.0   # RCM のいない dataflow には無いので、読めなければ間を空けて試す
+# config (任意): 軸名/CAN ID を JSON に載せるためだけに使う。失敗しても続行。
 AXIS_META = []  # [(name, can_id), ...]
+if os.environ.get(robot_config_file.ENV):
+    try:
+        _config = robot_config_file.load()
+        AXIS_META = [(ax["name"], ax["device_id"]) for ax in _config["device"]["motor"]["axes"]]
+        print(f"web_monitor: loaded config {_config['robot_name']} ({len(AXIS_META)} axes)")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"web_monitor: config 読み込み失敗 (無視して続行): {e}")
 
 
 BROADCAST = Broadcaster()
@@ -126,37 +128,6 @@ def discover_dataflow():
     return None
 
 
-def robot_info_loop():
-    """実行中の dataflow の robot_info (RCM が 1 秒ごとに出す設定) を読み、軸名と CAN ID を覚える。
-
-    dataflow が入れ替わっても追従する。RCM のいない dataflow では読めないまま (表示は番号)。
-    """
-    global AXIS_META
-    last = None
-    while True:
-        df = discover_dataflow()
-        if df:
-            proc = subprocess.Popen(
-                [DORA, "topic", "echo", "-d", df, ROBOT_INFO_TOPIC, "--format", "json"],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            )
-            try:
-                for line in proc.stdout:
-                    try:
-                        raw = bytes(json.loads(line).get("data") or b"")
-                        if not raw or raw == last:
-                            continue
-                        info = robot_info.decode(raw)
-                        AXIS_META = [(ax["name"], ax["device"]["device_id"]) for ax in info["axes"]]
-                        last = raw
-                        print(f"web_monitor: robot_info {info['robot_name']} ({len(AXIS_META)} axes)")
-                    except (ValueError, KeyError, TypeError):
-                        continue
-            finally:
-                proc.terminate()
-        time.sleep(ROBOT_INFO_RETRY_S)
-
-
 def stream_loop():
     """dataflow を発見し dora topic echo を回し続ける。落ちたら再発見して追従。"""
     last_pub = 0.0
@@ -199,7 +170,6 @@ def stream_loop():
 
 def main():
     serve(Handler, PORT, "web_monitor")
-    threading.Thread(target=robot_info_loop, daemon=True).start()
     stream_loop()
 
 

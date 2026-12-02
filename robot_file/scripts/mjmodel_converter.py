@@ -437,7 +437,7 @@ class MjcfBuilder:
             "POSITION gain=kp bias=[0,-kp,-kv]; VELOCITY gain=kv bias=[0,0,-kv]; TORQUE gain=1; OFF gain=0. "
             "forcerange = robot_config torque_limit. "
         ))
-        for ax in self.rc["axes"]:
+        for ax in self.rc["device"]["motor"]["axes"]:
             name = ax["name"]
             if name not in axis_joint:
                 sys.exit(f"error: robot_config axis '{name}' has no body with \"axis\": \"{name}\" in the spec")
@@ -454,7 +454,7 @@ class MjcfBuilder:
                 gainprm, biasprm = [1, 0, 0], [0, 0, 0]
             else:
                 sys.exit(f"error: axis '{name}': unknown initial_mode '{mode}'")
-            tl = float(ax["lifecycle"]["torque_limit"])
+            tl = float(ax["torque_limit"])
             ET.SubElement(act, "general", {
                 "joint": axis_joint[name], "name": name,
                 "gaintype": "fixed", "biastype": "affine",
@@ -470,7 +470,7 @@ class MjcfBuilder:
     def initial_qpos_hinges(self) -> list[float]:
         if self.rc is None:
             return [0.0] * len(self.joint_order())
-        init = {ax["name"]: float(ax["lifecycle"]["initial_position"]) for ax in self.rc["axes"]}
+        init = {ax["name"]: float(ax["initial_position"]) for ax in self.rc["device"]["motor"]["axes"]}
         out = []
         for b in self.joint_order():
             ax = b.get("axis")

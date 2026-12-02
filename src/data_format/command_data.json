@@ -190,7 +190,7 @@
         {
           "name": "flags",
           "type": "uint8",
-          "doc": "ビットフラグ (enum_def の rcm_flag)。bit0 = RUN で run_command をパススルー中 (RUN なのに 0 = この RUN でまだ通しておらず、READY の最終姿勢を保持している)。以下は robot_config に rcm_motor_state があるときだけ: bit1 = ff_torque が届いている, bit2 = 直近の run_command を通さなかった, bit3 = SERVO_ON 受理後、保持位置にする motor_status を待っている。bit4 = 直近の gain_command を受け付けなかった (rcm_motor_state によらない)"
+          "doc": "ビットフラグ (enum_def の rcm_flag)。bit0 = RUN で run_command をパススルー中 (RUN なのに 0 = この RUN でまだ通しておらず、READY の最終姿勢を保持している)。以下は robot_config に fixed_motor_state があるときだけ: bit1 = ff_torque が届いている, bit2 = 直近の run_command を通さなかった, bit3 = SERVO_ON 受理後、保持位置にする motor_status を待っている。bit4 = 直近の gain_command を受け付けなかった (fixed_motor_state によらない)"
         },
         {
           "name": "trip_mask",

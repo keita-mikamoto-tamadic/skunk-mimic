@@ -29,7 +29,7 @@ OFF ──SERVO_ON──▶ STOP ──READY──▶ READY ──RUN──▶ R
 遷移の可否は RCM だけが決めるので、GUI 側でガードを複製する必要はない。
 
 RCM が自分で指令を作る場面 (STOP の保持、READY の移動) の作り方は 2 通りあり、
-`robot_config` の `rcm_motor_state` で決まる。
+`robot_config` の `fixed_motor_state` で決まる。
 
 | | 未指定 (既定。mimic / moteus) | 指定あり (rsarm / FOCTIVE `"PURE_IMPEDANCE"`) |
 |---|---|---|
@@ -40,7 +40,7 @@ RCM が自分で指令を作る場面 (STOP の保持、READY の移動) の作�
 | FF トルク | 使わない | RCM が指令を作る間、`ff_torque` 入力を `ref_val_2` に入れる |
 
 FOCTIVE は制御モード間の直接遷移を無視する (モードは変えないまま新しいフレームの値を取り込む) ので、
-STOP / READY / RUN を 1 つの MotorState に揃える必要がある。`protocol: foctive` では `rcm_motor_state` が必須。
+STOP / READY / RUN を 1 つの MotorState に揃える必要がある。`protocol: foctive` では `fixed_motor_state` が必須。
 
 READY の所要時間はどちらも実時間で `interpolation_time` (DCM の tick に依存しない)。
 移動が終わるまで RUN は受理しない。
@@ -86,10 +86,10 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 - 届かない tick は最後に通したものを出し続ける。`run_command_timeout` を設定すると、途絶えたら STOP へ落とす。
 - RUN → STOP ではゲインを引き継ぐ (速度参照・FF トルクは引き継がない)。上の「ゲイン」を参照。
 
-`rcm_motor_state` 指定時は、PURE_IMPEDANCE にモータ側のプロファイルが無く、FOCTIVE には速度・トルクのリミットも
+`fixed_motor_state` 指定時は、PURE_IMPEDANCE にモータ側のプロファイルが無く、FOCTIVE には速度・トルクのリミットも
 届かないため、RCM が次を確かめる。1 軸でも満たさなければフレームごと捨てる。
 
-- `motor_state` が `rcm_motor_state` と同じで、値が有限、ゲインが負でない。
+- `motor_state` が `fixed_motor_state` と同じで、値が有限、ゲインが負でない。
 - その RUN で最初に通すフレームの位置が、保持中の指令位置から 0.05 rad 以内。
   **`run_command` を出すノードは、RUN に入ったら RCM の `motor_commands` の位置から始めること。**
 - 通すときに位置を `mech_lim_min` / `mech_lim_max` に、`ref_val_2` を ±`torque_limit` に収める。
@@ -107,7 +107,7 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 | `stabilizer` | mimic のバランス制御 | `dataflow_mimic.yaml`, `dataflow_mimic_sim.yaml` |
 | `rsarm_controller` | RSARM の TCP テレオペ (キー / XR / 方策) と debug / サイン波 | `dataflow_rsarm*.yaml` |
 
-`rsarm_controller` は `rcm_motor_state` 指定時の使い方の実例になっている。
+`rsarm_controller` は `fixed_motor_state` 指定時の使い方の実例になっている。
 
 - `state_status` で RCM の状態を追い、`run_command` は RUN の間だけ出す。自分では状態を持たない。
 - RCM の `motor_commands` も受け、RUN に入った瞬間の指令位置とゲインから始める (上の 0.05 rad の条件と、
@@ -131,31 +131,35 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 5. **入力サイズの確認** — `motor_status` / `run_command` / `ff_torque` / `gain_command` は軸数ぶんのサイズと一致しなければ捨てる
    (軸数の違う相手と繋がったときに、ゼロ埋めの値で動かないように)。
 6. **起動時の config 検証** — 満たさなければ起動しない。検証は dora に繋ぐ前に行うので、dataflow の起動が
-   失敗する (他のノードが `robot_info` を待ち続ける状態にならない)。形そのものの検証 (セクションが無い・
-   知らないキー・型) は `robot_config.cpp` が行う。以下は RCM の前提:
+   失敗する。形そのものの検証 (区画が無い・知らないキー・型) は `robot_config.cpp` が行う。以下は RCM の前提:
    - 既定方式で READY 補間する軸の `velocity_limit` / `accel_limit` が NaN (車輪に `ready_hold` を書き忘れた config)。
-   - `protocol: foctive` で `rcm_motor_state` が無い / `moteus` で指定している。
-   - `rcm_motor_state` 指定時に、`mech_lim_min < mech_lim_max` でない、または `initial_position` がその範囲の外。
+   - `protocol: foctive` で `fixed_motor_state` が無い / `moteus` で指定している。
+   - `fixed_motor_state` 指定時に、`mech_lim_min < mech_lim_max` でない、または `initial_position` がその範囲の外。
 
 **トルクリミット** (`|torque| >= torque_limit` が 100 tick 連続) は現状、発生の記録 (`rcm_status.trip_mask`) が主で、
 止め方は未決。既定方式では STOP / READY 中だけ該当軸を OFF にする (RUN 中は `run_command` が指令を上書きするので
-止まらない)。`rcm_motor_state` 指定時はどの状態でも OFF にしない。
+止まらない)。`fixed_motor_state` 指定時はどの状態でも OFF にしない。
 
 ## robot_config のキー (RCM が使うもの)
 
-RCM の持ち分は `lifecycle` セクション (トップレベルと、各軸の中)。形の全体は `robot_config/README.md`。
+config は種類ごとの区画に区切ってあり、RCM 専用の区画は無い。RCM が読むのは下のキー。形の全体は
+`robot_config/README.md`。「軸」= `device.motor.axes[]` の各要素。
 
 | キー | 場所 | 既定 | 意味 |
 |------|------|------|------|
-| `interpolation_time` | `lifecycle` | 必須 | READY の所要時間 [s] |
-| `rcm_motor_state` | `lifecycle` | 未指定 | 上の表。指定できるのは `"PURE_IMPEDANCE"` |
-| `run_command_timeout` | `lifecycle` | `0.0` (無効) | RUN でパススルー中に `run_command` がこの秒数途絶えたら STOP |
-| `protocol` | `device` | 必須 | 持ち主は DCM。RCM は `rcm_motor_state` との組み合わせの検証とフォルトの読み方に使う |
-| `initial_position` | 軸の `lifecycle` | 必須 | READY の目標 |
-| `kp_scale` / `kd_scale` | 軸の `lifecycle` | 1.0 / 1.0 | RCM が指令を作る間 (STOP、READY) のゲインの**既定値**。`gain_command` で上書きでき、RUN 中は `run_command` の値が通る |
-| `velocity_limit` / `accel_limit` / `torque_limit` | 軸の `lifecycle` | 必須 | 既定値かつ上限。RUN 中は `run_command` で下げられる |
-| `ready_hold` | 軸の `lifecycle` | 未指定 | `{"motor_state","kp_scale","kd_scale"}`。READY で補間せずこの指令 (`ref_val` 0) を出す。`motor_state` は `"VELOCITY"` のみ (mimic の車輪) |
-| `mech_lim_min` / `mech_lim_max` | 軸の `lifecycle` | 必須 | `rcm_motor_state` 指定時、RUN の位置指令をこの範囲に収める |
+| `interpolation_time` | `motion_task` | 必須 | READY の所要時間 [s] |
+| `run_command_timeout` | `motion_task` | `0.0` (無効) | RUN でパススルー中に `run_command` がこの秒数途絶えたら STOP |
+| `protocol` | `device.motor` | 必須 | `fixed_motor_state` との組み合わせの検証と、フォルトの読み方に使う |
+| `fixed_motor_state` | `device.motor` | 未指定 | 上の表。指定できるのは `"PURE_IMPEDANCE"` |
+| `initial_position` | 軸 | 必須 | READY の目標 |
+| `kp_scale` / `kd_scale` | 軸 | 1.0 / 1.0 | RCM が指令を作る間 (STOP、READY) のゲインの**既定値**。`gain_command` で上書きでき、RUN 中は `run_command` の値が通る |
+| `velocity_limit` / `accel_limit` / `torque_limit` | 軸 | 必須 | 既定値かつ上限。RUN 中は `run_command` で下げられる |
+| `ready_hold` | 軸 | 未指定 | `{"motor_state","kp_scale","kd_scale"}`。READY で補間せずこの指令 (`ref_val` 0) を出す。`motor_state` は `"VELOCITY"` のみ (mimic の車輪) |
+| `mech_lim_min` / `mech_lim_max` | 軸 | 必須 | `fixed_motor_state` 指定時、RUN の位置指令をこの範囲に収める |
+
+ファイルは環境変数 `ROBOT_CONFIG` (必須) で渡す。読み込みと検証は `init_dora_node()` の前に行い、不正なら
+終了コード 1 で終わる (dataflow は Failed になる)。設定を読む他のノードも、yaml のアンカーで同じパスを受け取って
+自分で読む (RCM は設定を配らない)。
 
 ## Dora I/O
 
@@ -164,11 +168,9 @@ RCM の持ち分は `lifecycle` セクション (トップレベルと、各軸�
 | 入力 | `state_command` | uint8 (StateCommand) | ステート遷移指示 |
 | 入力 | `motor_status` | AxisAct[] | 各軸の実測値 — **制御ループのトリガー** |
 | 入力 | `run_command` | AxisRef[] | RUN 中の指令 (外部注入) |
-| 入力 | `ff_torque` | AxisFeedforward[] | 任意。`rcm_motor_state` 指定時の FF トルク (重力補償など) |
+| 入力 | `ff_torque` | AxisFeedforward[] | 任意。`fixed_motor_state` 指定時の FF トルク (重力補償など) |
 | 入力 | `gain_command` | AxisGain[] | 任意。RCM が指令を作る間のゲインを変える (上の「ゲイン」) |
 | 入力 | `watchdog` | dora timer | 任意。`motor_status` 途絶の検出周期 |
-| 入力 | `robot_info_tick` | dora timer (1000 ms) | `robot_info` を出し直す周期 |
-| 出力 | `robot_info` | UTF-8 の JSON (UInt8 の配列) | 設定 (`robot_config` に既定値を埋めたもの)。起動直後と `robot_info_tick` ごと。他の全ノードがここから設定を受け取る (下の「設定を配る」) |
 | 出力 | `motor_commands` | AxisRef[] | DCM へ送る最終コマンド |
 | 出力 | `state_status` | uint8 (State) | 現在のステート (変化時 + 約 10 Hz) |
 | 出力 | `rcm_status` | RcmStatus (24 B) | 状態の詳細 (変化時 + 約 20 Hz) |
@@ -187,23 +189,10 @@ RCM の持ち分は `lifecycle` セクション (トップレベルと、各軸�
 RCM は ±`torque_limit` でクランプし、途絶えたら最後の値を使い続ける (止まって保持している間はそれが正しい値)。
 RUN でパススルー中は足さない (`run_command` が自分で `ref_val_2` を持つ)。
 
-## 設定を配る (`robot_info`)
-
-`robot_config` のファイルを読むのは RCM だけ (環境変数 `ROBOT_CONFIG`、必須)。シミュレーションでも実機でも
-必ずいるノードが RCM だけなので、配る役を持つ。
-
-- 読み込みと検証は `init_dora_node()` の前に行う。不正なら終了コード 1 で終わり、dataflow は Failed になる。
-- 既定値を埋めた JSON 全体 (`robot_config::Normalize` の結果) を `robot_info` として、起動直後と 1 秒ごと
-  (`robot_info_tick`) に出す。dora には後から繋いだ相手へ最後の値を渡す仕組みが無く、dataflow の外のツール
-  (`data_viewer.py` / `web_monitor.py`) も読むので、定期的に出し直す。
-- 他のノードは最初の 1 通を受け取ってから動き始める (受け取り方は `robot_config/README.md` の「配り方」)。
-  RCM は自分で読んだ設定で動くので、`robot_info` を出すこと以外に RCM の動作は変わらない。
-
 ## 起動シーケンス
 
-1. RCM が `robot_info` を出す。DCM はそれを受け取ってから CAN を開き、以後 tick ごとに `motor_status` を出す
-   (RCM の状態やコントローラによらない)。
-2. SERVO_ON: 既定方式はすぐに STOP の指令を出す。`rcm_motor_state` 指定時は指令を OFF のままにし、
+1. DCM は起動直後から tick ごとに `motor_status` を出す (RCM やコントローラの状態によらない)。
+2. SERVO_ON: 既定方式はすぐに STOP の指令を出す。`fixed_motor_state` 指定時は指令を OFF のままにし、
    次に届いた `motor_status` の実測位置を保持位置にしてからサーボを入れる
    (`motor_status` を一度も受けていない、またはフォルト中なら受理しない)。
 3. READY → 移動完了 (`rcm_status.ready_done`) → RUN。
@@ -225,7 +214,7 @@ cd src/cpp && mkdir -p build && cd build && cmake .. && make
 - **mimic (既定方式)**: 実物の `mimic_v2_5.json` / `mimic_v2.json` で一連の操作を再生し、出力の `motor_commands` を
   `testdata/*.golden.txt` と突き合わせる。RCM を変更して mimic の指令が変わると落ちる。
   意図した変更なら差分を確認してから `--update` で記録し直す。
-- **rsarm (`rcm_motor_state` 指定)**: `rsarm_v0.json` で保持位置の固定、最小ジャーク READY、`run_command` の検証、
+- **rsarm (`fixed_motor_state` 指定)**: `rsarm_v0.json` で保持位置の固定、最小ジャーク READY、`run_command` の検証、
   `ff_torque`、途絶タイムアウトなどを個別に確かめる。
 - **`gain_command`**: 両方の方式で、受け付ける状態・範囲・既定値に戻るタイミングを確かめる。
 

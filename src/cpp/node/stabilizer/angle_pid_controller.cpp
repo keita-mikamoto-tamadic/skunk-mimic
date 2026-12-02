@@ -20,7 +20,7 @@ AnglePidController::AnglePidController(const RobotConfig& config)
     std::cout << "wheel_r=" << wheel_r_
               << " wheel_l=" << wheel_l_ << std::endl;
 
-    // 姿勢 IK: robot_config に model_mjcf があれば有効化 (MJCF の joint 名 = 軸名)
+    // 姿勢 IK: robot_config に model.mjcf があれば有効化 (MJCF の joint 名 = 軸名)
     for (size_t i = 0; i < axis_count; i++) {
         if (config.axes[i].name == "hip_pitch_r") hip_r_ = i;
         if (config.axes[i].name == "knee_r")      knee_r_ = i;
@@ -31,7 +31,7 @@ AnglePidController::AnglePidController(const RobotConfig& config)
                              hip_l_ != SIZE_MAX && knee_l_ != SIZE_MAX &&
                              wheel_r_ != SIZE_MAX && wheel_l_ != SIZE_MAX;
     if (config.model_mjcf.empty()) {
-        std::cout << "posture IK: disabled (no model_mjcf in robot_config)" << std::endl;
+        std::cout << "posture IK: disabled (no model.mjcf in robot_config)" << std::endl;
     } else if (!leg_axes_ok) {
         std::cout << "posture IK: disabled (hip_pitch_*/knee_*/wheel_* axes not all present)" << std::endl;
     } else {

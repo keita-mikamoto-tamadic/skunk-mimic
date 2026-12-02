@@ -227,7 +227,8 @@ function render() {
     for (const k of ["kp", "kd"]) {
       const el = $(`${k}${i}`);
       el.disabled = !S.gain_editable;
-      if (document.activeElement !== el) el.value = a[k].toFixed(2);
+      // サーボ OFF の軸はゲインが無い (null) ので空にする。入ると RCM が送っている値 (最初は既定値) が出る
+      if (document.activeElement !== el) el.value = a[k] === null ? "" : a[k].toFixed(2);
     }
     // debug 欄は未編集ならサーバの目標に追従 (RUN 開始時は現在の指令位置 = 初期姿勢)。所要時間は入力のまま
     const srv = { dp: a.dbg_target.toFixed(3), dt: a.dbg_torq.toFixed(2) };

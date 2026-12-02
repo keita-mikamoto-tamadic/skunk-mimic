@@ -25,11 +25,12 @@ RSARM の操作パネル。状態 (OFF / STOP / READY / RUN) は robot_control_m
 停止ボタンと Esc キーも、このノードの POST /cmd {"cmd": "servo_off"} を呼ぶ (lib/webgui の gui.estopOn)。
 そのため別ポートのページから応答を読めるようにしてある (Handler.cors)。
 
-設定 (軸名・リミット・既定ゲインの表示用) は RCM が配る robot_info で受け取る。届くまでの間 (起動直後の
-1 秒ほど) も HTTP は動いていて、/status は 503 を返し、/cmd (緊急停止を含む状態コマンド) は通す。
+robot_config から読むのは、表示に使う静的な値だけ (ロボット名、軸の名前・可動範囲・初期姿勢、READY の
+所要時間)。ゲインは設定を解釈せず、RCM が送っている指令 (motor_commands) の値を出す。
 
 環境変数:
   FOCTIVE_ROBOT_GUI_PORT   HTTP ポート (既定 8790)
+  ROBOT_CONFIG             robot_config JSON (必須。相対パスはリポジトリルート基準)
 """
 
 import os
@@ -51,7 +52,7 @@ from lib.command_data_format import (  # noqa: E402  自動生成 (command_data.
     unpack_rcm_status,
 )
 from lib.enum_def import MotorState, RcmCause, RcmFlag, RcmReject, State, StateCommand  # noqa: E402
-from lib import robot_info  # noqa: E402
+from lib import robot_config_file  # noqa: E402
 from lib.webgui import GuiHandler, serve  # noqa: E402
 
 PORT = int(os.environ.get("FOCTIVE_ROBOT_GUI_PORT", "8790"))
@@ -84,27 +85,14 @@ CAUSE_TEXT = {
     RcmCause.RUN_COMMAND_TIMEOUT: "run_command 途絶で STOP (rsarm_controller を確認)",
 }
 
-# 設定 (RCM の robot_info)。届くまでは空 (apply_robot_info が埋める)
-ROBOT_NAME = ""
-INTERPOLATION_TIME = 0.0
-AXES = []    # 各軸: name / mech_lim_min / mech_lim_max / initial_position / kp_scale / kd_scale
-N = 0
-NO_CONFIG = "設定 (robot_info) をまだ受け取っていない (robot_control_manager の起動待ち)"
-
-
-def apply_robot_info(info):
-    """受け取った設定 (robot_config の JSON) から、表示に使う値を取り出す。"""
-    global ROBOT_NAME, INTERPOLATION_TIME, AXES, N
-    axes = []
-    for axis in info["axes"]:
-        life = axis["lifecycle"]
-        axes.append(SimpleNamespace(
-            name=axis["name"], mech_lim_min=life["mech_lim_min"], mech_lim_max=life["mech_lim_max"],
-            initial_position=life["initial_position"], kp_scale=life["kp_scale"], kd_scale=life["kd_scale"]))
-    ROBOT_NAME = info["robot_name"]
-    INTERPOLATION_TIME = info["lifecycle"]["interpolation_time"]
-    AXES = axes
-    N = len(axes)
+# 設定 (robot_config のファイル)。表示に使う静的な値だけを取る (どれもファイルに必ず書いてあるキー)
+CONFIG = robot_config_file.load()
+ROBOT_NAME = CONFIG["robot_name"]
+INTERPOLATION_TIME = CONFIG["motion_task"]["interpolation_time"]
+AXES = [SimpleNamespace(name=axis["name"], mech_lim_min=axis["mech_lim_min"], mech_lim_max=axis["mech_lim_max"],
+                        initial_position=axis["initial_position"])
+        for axis in CONFIG["device"]["motor"]["axes"]]
+N = len(AXES)
 
 
 def opt(v):
@@ -157,8 +145,6 @@ class Gui:
     # --- ゲイン (RCM と rsarm_controller の両方へ) ---
     @staticmethod
     def _axis(axis):
-        if N == 0:
-            raise ValueError(NO_CONFIG)   # 軸数が分からないうちは、軸を指す操作を作れない
         if axis == "all":
             return 255
         i = int(axis)
@@ -255,8 +241,8 @@ class Gui:
                     "cmd_pos": c.ref_val if c else None,
                     "cmd_kp": c.kp_scale if c else None, "cmd_kd": c.kv_scale if c else None,
                     "cmd_ff": c.ref_val_2 if c else None,
-                    # 設定欄に出す値: サーボが入っていれば今のゲイン、OFF なら既定値
-                    "kp": c.kp_scale if c else ax.kp_scale, "kd": c.kv_scale if c else ax.kd_scale,
+                    # 設定欄に出す値 = 今のゲイン (上と同じ。サーボ OFF の軸は None で、欄は空になる)
+                    "kp": c.kp_scale if c else None, "kd": c.kv_scale if c else None,
                     "dbg_target": a.target[i] if a else 0.0,
                     "dbg_torq": a.torq_ff[i] if a else 0.0,
                     "sin_active": bool(a and (a.sin_mask >> i) & 1),
@@ -296,8 +282,6 @@ class Handler(GuiHandler):
 
     def get(self, path):
         if path == "/status":
-            if N == 0:
-                return 503, {"ok": False, "error": NO_CONFIG}
             return GUI.snapshot()
         return None
 
@@ -340,7 +324,7 @@ def send(node, output, value):
 def main():
     serve(Handler, PORT, "foctive_robot_gui")
     node = Node("foctive_robot_gui")
-    print("[foctive_robot_gui] started (robot_info 待ち)", flush=True)
+    print(f"[foctive_robot_gui] ready: {ROBOT_NAME} ({N} axes)", flush=True)
     while True:
         event = node.next(timeout=0.5)
         if event is not None and event["type"] == "STOP":
@@ -349,11 +333,7 @@ def main():
             now = time.monotonic()
             raw = bytes(event["value"].to_pylist())
             eid = event["id"]
-            if eid == robot_info.INPUT_ID:
-                if N == 0:   # 最初の 1 通だけ使う (設定は起動中に変わらない)
-                    apply_robot_info(robot_info.decode(raw))
-                    print(f"[foctive_robot_gui] ready: {ROBOT_NAME} ({N} axes)", flush=True)
-            elif eid == "rcm_status" and len(raw) == RCM_STATUS_SIZE:
+            if eid == "rcm_status" and len(raw) == RCM_STATUS_SIZE:
                 with GUI.lock:
                     GUI.rcm = unpack_rcm_status(raw)
                     GUI.rcm_t = now

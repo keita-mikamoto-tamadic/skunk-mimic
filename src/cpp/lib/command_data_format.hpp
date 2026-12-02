@@ -83,7 +83,7 @@ struct RcmStatus {
     uint8_t reject_cmd;  // reject != 0 のとき、受理しなかった StateCommand の値
     uint8_t fault_axis;  // cause=FAULT のとき、フォルトを出した軸の番号 (255 = なし)
     uint8_t fault_code;  // cause=FAULT のとき、その軸の AxisAct.fault の生値
-    uint8_t flags;  // ビットフラグ (enum_def の rcm_flag)。bit0 = RUN で run_command をパススルー中 (RUN なのに 0 = この RUN でまだ通しておらず、READY の最終姿勢を保持している)。以下は robot_config に rcm_motor_state があるときだけ: bit1 = ff_torque が届いている, bit2 = 直近の run_command を通さなかった, bit3 = SERVO_ON 受理後、保持位置にする motor_status を待っている。bit4 = 直近の gain_command を受け付けなかった (rcm_motor_state によらない)
+    uint8_t flags;  // ビットフラグ (enum_def の rcm_flag)。bit0 = RUN で run_command をパススルー中 (RUN なのに 0 = この RUN でまだ通しておらず、READY の最終姿勢を保持している)。以下は robot_config に fixed_motor_state があるときだけ: bit1 = ff_torque が届いている, bit2 = 直近の run_command を通さなかった, bit3 = SERVO_ON 受理後、保持位置にする motor_status を待っている。bit4 = 直近の gain_command を受け付けなかった (fixed_motor_state によらない)
     uint32_t trip_mask;  // トルクリミットに連続で当たった軸 (bit i = 軸 i)。|torque| >= torque_limit が 100 tick 続くと立ち、SERVO_ON の受理まで残る
     uint32_t reject_count;  // 受理しなかった state_command の累計 (同じ拒否が続いても変化で検出できるように)
     double progress;  // READY の初期姿勢移動の進捗 0..1 (READY 以外: RUN は 1、それ以外は 0)

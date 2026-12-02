@@ -10,7 +10,6 @@
 
 namespace robot_config {
 namespace {
-  // キーの順序を保つ JSON (配る JSON がファイルと同じ並びになる)
   using Json = nlohmann::ordered_json;
   using Keys = std::initializer_list<const char*>;
 
@@ -19,26 +18,26 @@ namespace {
   }
 
   const char* kOldLayoutHint =
-      " (セクションで区切る前の古い形のファイルではありませんか。形は robot_config/README.md)";
+      " (区切り方の違う古い形のファイルではありませんか。形は robot_config/README.md)";
 
   // obj[key] がオブジェクトであることを確かめて返す。無いとき: required ならエラー、
   // そうでなければ空のオブジェクトを入れる
   Json& Section(Json& obj, const char* key, const std::string& where, bool required) {
     if (!obj.contains(key)) {
-      if (required) Fail(where + "\"" + key + "\" セクションがありません" + kOldLayoutHint);
+      if (required) Fail(where + "\"" + key + "\" の区画がありません" + kOldLayoutHint);
       obj[key] = Json::object();
     }
     if (!obj[key].is_object()) Fail(where + "\"" + key + "\" はオブジェクトで書いてください");
     return obj[key];
   }
 
-  // 知らないキーがあればエラー。flat = 区切る前の形でキーが並んでいた階層 (トップレベルと軸)。
-  // そこでは「古い形では」の案内を付ける (セクションの中の知らないキーは、ただの綴り違い)
-  void CheckKeys(const Json& obj, const std::string& where, Keys allowed, bool flat = false) {
+  // 知らないキーがあればエラー。moved = 以前の形で別のキーが並んでいた階層 (トップレベルと軸)。
+  // そこでは「古い形では」の案内を付ける (それ以外の階層の知らないキーは、ただの綴り違い)
+  void CheckKeys(const Json& obj, const std::string& where, Keys allowed, bool moved = false) {
     for (const auto& item : obj.items()) {
       bool known = false;
       for (const char* k : allowed) known = known || item.key() == k;
-      if (!known) Fail(where + "知らないキー \"" + item.key() + "\"" + (flat ? kOldLayoutHint : ""));
+      if (!known) Fail(where + "知らないキー \"" + item.key() + "\"" + (moved ? kOldLayoutHint : ""));
     }
   }
 
@@ -82,140 +81,105 @@ namespace {
   void NormalizeDom(Json& j) {
     if (!j.is_object()) Fail("トップレベルはオブジェクトで書いてください");
     const std::string top = "";
-    // 省略できるセクションを先に足しておく。Json はキーの順序を保つために配列で持っているので、
+    // 省略できる区画を先に足しておく。Json はキーの順序を保つために配列で持っているので、
     // 参照を取った後にキーを足すと、その参照が無効になる
-    for (const char* key : {"controller", "imu", "perception"}) {
-      if (!j.contains(key)) j[key] = Json::object();
-    }
+    if (!j.contains("model")) j["model"] = Json::object();
     Json& device = Section(j, "device", top, /*required=*/true);
-    Json& lifecycle = Section(j, "lifecycle", top, /*required=*/true);
-    if (!j.contains("axes")) Fail(std::string("\"axes\" がありません") + kOldLayoutHint);
-    Json& controller = Section(j, "controller", top, /*required=*/false);
-    Json& imu = Section(j, "imu", top, /*required=*/false);
-    Section(j, "perception", top, /*required=*/false);   // 中身は C++ では見ない
-    CheckKeys(j, top, {"robot_name", "device", "lifecycle", "controller", "imu", "perception", "axes"},
-              /*flat=*/true);
+    Json& model = Section(j, "model", top, /*required=*/false);
+    Json& task = Section(j, "motion_task", top, /*required=*/true);
+    CheckKeys(j, top, {"robot_name", "device", "model", "motion_task"}, /*moved=*/true);
     NeedString(j, "robot_name", top);
 
-    // --- device: どのハードをどう駆動するか。黙って既定値にしない (全部必須) ---
+    // --- device: 種類ごと (bus / motor / imu / camera) ---
     const std::string dev = "device: ";
-    CheckKeys(device, dev, {"transport", "protocol", "comm_ch"});
-    NeedString(device, "transport", dev);
-    NeedString(device, "protocol", dev);
+    if (!device.contains("imu")) device["imu"] = Json::object();
+    Json& bus = Section(device, "bus", dev, /*required=*/true);
+    Json& motor = Section(device, "motor", dev, /*required=*/true);
+    Json& imu = Section(device, "imu", dev, /*required=*/false);
+    if (device.contains("camera") && !device.at("camera").is_object()) {
+      Fail(dev + "\"camera\" はオブジェクトで書いてください");   // 中身は C++ では見ない
+    }
+    CheckKeys(device, dev, {"bus", "motor", "imu", "camera"});
+
+    // --- device.bus: どのバスで話すか。黙って既定値にしない (全部必須) ---
+    const std::string bus_where = "device.bus: ";
+    CheckKeys(bus, bus_where, {"transport", "comm_ch"});
+    NeedString(bus, "transport", bus_where);
     {
-      const Json& ch = Need(device, "comm_ch", dev);
+      const Json& ch = Need(bus, "comm_ch", bus_where);
       bool ok = ch.is_array() && !ch.empty();
       std::set<std::string> uniq;
       for (size_t i = 0; ok && i < ch.size(); ++i) {
         ok = ch[i].is_string();
         if (ok && !uniq.insert(ch[i].get<std::string>()).second) {
-          Fail(dev + "comm_ch に同じ netdev 名が 2 回あります: " + ch[i].get<std::string>());
+          Fail(bus_where + "comm_ch に同じ netdev 名が 2 回あります: " + ch[i].get<std::string>());
         }
       }
-      if (!ok) Fail(dev + "\"comm_ch\" は netdev 名 (文字列) の空でない配列で書いてください");
+      if (!ok) Fail(bus_where + "\"comm_ch\" は netdev 名 (文字列) の空でない配列で書いてください");
     }
-    const int channel_count = static_cast<int>(device.at("comm_ch").size());
+    const int channel_count = static_cast<int>(bus.at("comm_ch").size());
 
-    // --- lifecycle ---
-    const std::string life = "lifecycle: ";
-    CheckKeys(lifecycle, life, {"interpolation_time", "rcm_motor_state", "run_command_timeout"});
-    NeedNumber(lifecycle, "interpolation_time", life);
-    if (lifecycle.contains("rcm_motor_state")) {
-      NeedString(lifecycle, "rcm_motor_state", life);
-      const auto name = lifecycle.at("rcm_motor_state").get<std::string>();
-      if (!MotorStateFromName(name)) Fail(life + "rcm_motor_state が MotorState の名前ではありません: " + name);
+    // --- device.motor: モータと、その軸 ---
+    const std::string mot = "device.motor: ";
+    CheckKeys(motor, mot, {"protocol", "fixed_motor_state", "axes"});
+    NeedString(motor, "protocol", mot);
+    if (motor.contains("fixed_motor_state")) {
+      NeedString(motor, "fixed_motor_state", mot);
+      const auto name = motor.at("fixed_motor_state").get<std::string>();
+      if (!MotorStateFromName(name)) Fail(mot + "fixed_motor_state が MotorState の名前ではありません: " + name);
     }
-    Default(lifecycle, "run_command_timeout", 0.0);
-    NeedNumber(lifecycle, "run_command_timeout", life);
-    if (!(lifecycle.at("run_command_timeout").get<double>() >= 0.0)) {
-      Fail(life + "run_command_timeout は 0 以上にしてください");
-    }
-
-    // --- controller ---
-    const std::string ctl = "controller: ";
-    CheckKeys(controller, ctl, {"name", "model_mjcf", "model_urdf", "grav_scale", "keepout_boxes"});
-    Default(controller, "name", "angle_pid");
-    Default(controller, "model_mjcf", "");
-    Default(controller, "model_urdf", "");
-    Default(controller, "grav_scale", 0.0);
-    Default(controller, "keepout_boxes", Json::array());
-    NeedString(controller, "name", ctl);
-    NeedString(controller, "model_mjcf", ctl);
-    NeedString(controller, "model_urdf", ctl);
-    NeedNumber(controller, "grav_scale", ctl);
-    if (!controller.at("keepout_boxes").is_array()) Fail(ctl + "\"keepout_boxes\" は配列で書いてください");
-    for (auto& box : controller.at("keepout_boxes")) {
-      const std::string where = ctl + "keepout_boxes: ";
-      if (!box.is_object()) Fail(where + "要素はオブジェクトで書いてください");
-      CheckKeys(box, where, {"name", "center", "size"});
-      Default(box, "name", "");
-      NeedString(box, "name", where);
-      NeedVec3(box, "center", where);
-      NeedVec3(box, "size", where);
-    }
-
-    // --- imu ---
-    const std::string imu_where = "imu: ";
-    CheckKeys(imu, imu_where, {"mount_rpy_deg"});
-    Default(imu, "mount_rpy_deg", std::vector<double>{0.0, 0.0, 0.0});
-    NeedVec3(imu, "mount_rpy_deg", imu_where);
-
-    // --- axes ---
-    Json& axes = j.at("axes");
-    if (!axes.is_array() || axes.empty()) Fail("\"axes\" は空でない配列で書いてください");
+    if (!motor.contains("axes")) Fail(mot + "\"axes\" がありません");
+    Json& axes = motor.at("axes");
+    if (!axes.is_array() || axes.empty()) Fail(mot + "\"axes\" は空でない配列で書いてください");
     std::set<std::string> names;
     std::set<int> ids;
     for (size_t i = 0; i < axes.size(); ++i) {
       Json& ax = axes[i];
-      std::string where = "axes[" + std::to_string(i) + "]: ";
+      std::string where = "device.motor.axes[" + std::to_string(i) + "]: ";
       if (!ax.is_object()) Fail(where + "オブジェクトで書いてください");
       NeedString(ax, "name", where);
       const auto name = ax.at("name").get<std::string>();
       if (name.empty()) Fail(where + "name が空です");
       if (!names.insert(name).second) Fail("軸の名前が重複しています: " + name);
       where = "軸 '" + name + "': ";
-      Json& ax_dev = Section(ax, "device", where, /*required=*/true);
-      Json& ax_life = Section(ax, "lifecycle", where, /*required=*/true);
-      CheckKeys(ax, where, {"name", "device", "lifecycle"}, /*flat=*/true);
+      CheckKeys(ax, where,
+                {"name", "device_id", "comm_ch", "motdir", "initial_position", "mech_lim_max", "mech_lim_min",
+                 "reset_at", "velocity_limit", "accel_limit", "torque_limit", "kp_scale", "kd_scale",
+                 "ready_hold"},
+                /*moved=*/true);
 
-      const std::string dwhere = where + "device: ";
-      CheckKeys(ax_dev, dwhere, {"device_id", "comm_ch", "motdir"});
-      NeedInteger(ax_dev, "device_id", dwhere);
-      NeedInteger(ax_dev, "motdir", dwhere);
-      Default(ax_dev, "comm_ch", 0);
-      NeedInteger(ax_dev, "comm_ch", dwhere);
-      const int ch = ax_dev.at("comm_ch").get<int>();
+      NeedInteger(ax, "device_id", where);
+      NeedInteger(ax, "motdir", where);
+      Default(ax, "comm_ch", 0);
+      NeedInteger(ax, "comm_ch", where);
+      const int ch = ax.at("comm_ch").get<int>();
       if (ch < 0 || ch >= channel_count) {
-        Fail(dwhere + "comm_ch が device.comm_ch の範囲外です: " + std::to_string(ch));
+        Fail(where + "comm_ch が device.bus.comm_ch の範囲外です: " + std::to_string(ch));
       }
       // 設定系の API (ReadParam 等) は device_id だけでモータを特定するので、
       // チャンネルをまたいだ重複も許さない (全体で一意)
-      const int id = ax_dev.at("device_id").get<int>();
+      const int id = ax.at("device_id").get<int>();
       if (!ids.insert(id).second) Fail("device_id が重複しています: " + std::to_string(id));
 
-      const std::string lwhere = where + "lifecycle: ";
-      CheckKeys(ax_life, lwhere,
-                {"initial_position", "mech_lim_max", "mech_lim_min", "reset_at", "velocity_limit",
-                 "accel_limit", "torque_limit", "kp_scale", "kd_scale", "ready_hold"});
-      NeedNumber(ax_life, "initial_position", lwhere);
-      NeedNumber(ax_life, "mech_lim_max", lwhere);
-      NeedNumber(ax_life, "mech_lim_min", lwhere);
-      NeedLimit(ax_life, "velocity_limit", lwhere);
-      NeedLimit(ax_life, "accel_limit", lwhere);
-      NeedNumber(ax_life, "torque_limit", lwhere);
-      Default(ax_life, "reset_at", "min");
-      NeedString(ax_life, "reset_at", lwhere);
-      const auto reset_at = ax_life.at("reset_at").get<std::string>();
+      NeedNumber(ax, "initial_position", where);
+      NeedNumber(ax, "mech_lim_max", where);
+      NeedNumber(ax, "mech_lim_min", where);
+      NeedLimit(ax, "velocity_limit", where);
+      NeedLimit(ax, "accel_limit", where);
+      NeedNumber(ax, "torque_limit", where);
+      Default(ax, "reset_at", "min");
+      NeedString(ax, "reset_at", where);
+      const auto reset_at = ax.at("reset_at").get<std::string>();
       if (reset_at != "max" && reset_at != "min") {
-        Fail(lwhere + "reset_at は \"max\" か \"min\" にしてください: " + reset_at);
+        Fail(where + "reset_at は \"max\" か \"min\" にしてください: " + reset_at);
       }
-      Default(ax_life, "kp_scale", 1.0);
-      Default(ax_life, "kd_scale", 1.0);
-      NeedNumber(ax_life, "kp_scale", lwhere);
-      NeedNumber(ax_life, "kd_scale", lwhere);
-      if (ax_life.contains("ready_hold")) {
-        const std::string rwhere = lwhere + "ready_hold: ";
-        const Json& rh = ax_life.at("ready_hold");
+      Default(ax, "kp_scale", 1.0);
+      Default(ax, "kd_scale", 1.0);
+      NeedNumber(ax, "kp_scale", where);
+      NeedNumber(ax, "kd_scale", where);
+      if (ax.contains("ready_hold")) {
+        const std::string rwhere = where + "ready_hold: ";
+        const Json& rh = ax.at("ready_hold");
         if (!rh.is_object()) Fail(rwhere + "オブジェクトで書いてください");
         CheckKeys(rh, rwhere, {"motor_state", "kp_scale", "kd_scale"});
         NeedString(rh, "motor_state", rwhere);
@@ -224,6 +188,55 @@ namespace {
         const auto state = rh.at("motor_state").get<std::string>();
         if (!MotorStateFromName(state)) Fail(rwhere + "motor_state が MotorState の名前ではありません: " + state);
       }
+    }
+
+    // --- device.imu ---
+    const std::string imu_where = "device.imu: ";
+    CheckKeys(imu, imu_where, {"mount_rpy_deg"});
+    Default(imu, "mount_rpy_deg", std::vector<double>{0.0, 0.0, 0.0});
+    NeedVec3(imu, "mount_rpy_deg", imu_where);
+
+    // --- model: 機体のモデル ---
+    const std::string mdl = "model: ";
+    CheckKeys(model, mdl, {"urdf", "mjcf"});
+    Default(model, "urdf", "");
+    Default(model, "mjcf", "");
+    NeedString(model, "urdf", mdl);
+    NeedString(model, "mjcf", mdl);
+
+    // --- motion_task: 何をどう動かすか ---
+    const std::string tsk = "motion_task: ";
+    CheckKeys(task, tsk, {"interpolation_time", "run_command_timeout", "controller", "grav_scale",
+                          "keepout_boxes", "cube_config"});
+    NeedNumber(task, "interpolation_time", tsk);
+    Default(task, "run_command_timeout", 0.0);
+    NeedNumber(task, "run_command_timeout", tsk);
+    if (!(task.at("run_command_timeout").get<double>() >= 0.0)) {
+      Fail(tsk + "run_command_timeout は 0 以上にしてください");
+    }
+    Default(task, "controller", Json::object());
+    Default(task, "grav_scale", 0.0);
+    Default(task, "keepout_boxes", Json::array());
+    NeedNumber(task, "grav_scale", tsk);
+    if (task.contains("cube_config")) NeedString(task, "cube_config", tsk);   // 読むのは Python のノード
+    {
+      // 制御則の種類。調整する値をここに足していくときは、その制御則の実装が自分のキーを読む
+      const std::string ctl = tsk + "controller: ";
+      Json& controller = task.at("controller");
+      if (!controller.is_object()) Fail(tsk + "\"controller\" はオブジェクトで書いてください");
+      CheckKeys(controller, ctl, {"type"});
+      Default(controller, "type", "angle_pid");
+      NeedString(controller, "type", ctl);
+    }
+    if (!task.at("keepout_boxes").is_array()) Fail(tsk + "\"keepout_boxes\" は配列で書いてください");
+    for (auto& box : task.at("keepout_boxes")) {
+      const std::string where = tsk + "keepout_boxes: ";
+      if (!box.is_object()) Fail(where + "要素はオブジェクトで書いてください");
+      CheckKeys(box, where, {"name", "center", "size"});
+      Default(box, "name", "");
+      NeedString(box, "name", where);
+      NeedVec3(box, "center", where);
+      NeedVec3(box, "size", where);
     }
   }
 
@@ -235,29 +248,56 @@ namespace {
     }
   }
 
-  // 正規化済みの JSON → 構造体。既定値は NormalizeDom が埋めてあるので、ここは読むだけ
+  // 既定値を埋めた JSON → 構造体。既定値は NormalizeDom が埋めてあるので、ここは読むだけ
   RobotConfig FromNormalized(const Json& j) {
     RobotConfig config;
     config.robot_name = j.at("robot_name").get<std::string>();
 
-    const Json& device = j.at("device");
-    config.transport = device.at("transport").get<std::string>();
-    config.protocol = device.at("protocol").get<std::string>();
-    config.comm_ch = device.at("comm_ch").get<std::vector<std::string>>();
+    const Json& bus = j.at("device").at("bus");
+    config.transport = bus.at("transport").get<std::string>();
+    config.comm_ch = bus.at("comm_ch").get<std::vector<std::string>>();
 
-    const Json& lifecycle = j.at("lifecycle");
-    config.interpolation_time = lifecycle.at("interpolation_time").get<double>();
-    if (lifecycle.contains("rcm_motor_state")) {
-      config.rcm_motor_state = MotorStateFromName(lifecycle.at("rcm_motor_state").get<std::string>());
+    const Json& motor = j.at("device").at("motor");
+    config.protocol = motor.at("protocol").get<std::string>();
+    if (motor.contains("fixed_motor_state")) {
+      config.fixed_motor_state = MotorStateFromName(motor.at("fixed_motor_state").get<std::string>());
     }
-    config.run_command_timeout = lifecycle.at("run_command_timeout").get<double>();
+    for (const auto& ax : motor.at("axes")) {
+      AxisConfig a;
+      a.name = ax.at("name").get<std::string>();
+      a.device_id = ax.at("device_id").get<int>();
+      a.comm_ch = ax.at("comm_ch").get<int>();
+      a.motdir = ax.at("motdir").get<int>();
+      a.initial_position = ax.at("initial_position").get<double>();
+      a.mech_lim_max = ax.at("mech_lim_max").get<double>();
+      a.mech_lim_min = ax.at("mech_lim_min").get<double>();
+      a.reset_at_max = (ax.at("reset_at").get<std::string>() == "max");
+      a.velocity_limit = Limit(ax.at("velocity_limit"));
+      a.accel_limit = Limit(ax.at("accel_limit"));
+      a.torque_limit = ax.at("torque_limit").get<double>();
+      a.kp_scale = ax.at("kp_scale").get<double>();
+      a.kd_scale = ax.at("kd_scale").get<double>();
+      if (ax.contains("ready_hold")) {
+        const Json& rh = ax.at("ready_hold");
+        a.ready_hold = ReadyHold{*MotorStateFromName(rh.at("motor_state").get<std::string>()),
+                                 rh.at("kp_scale").get<double>(), rh.at("kd_scale").get<double>()};
+      }
+      config.axes.push_back(a);
+    }
 
-    const Json& controller = j.at("controller");
-    config.controller = controller.at("name").get<std::string>();
-    config.model_mjcf = controller.at("model_mjcf").get<std::string>();
-    config.model_urdf = controller.at("model_urdf").get<std::string>();
-    config.grav_scale = controller.at("grav_scale").get<double>();
-    for (const auto& b : controller.at("keepout_boxes")) {
+    const Json& rpy = j.at("device").at("imu").at("mount_rpy_deg");
+    config.imu_mount_rpy_deg = {rpy.at(0).get<double>(), rpy.at(1).get<double>(), rpy.at(2).get<double>()};
+
+    const Json& model = j.at("model");
+    config.model_urdf = model.at("urdf").get<std::string>();
+    config.model_mjcf = model.at("mjcf").get<std::string>();
+
+    const Json& task = j.at("motion_task");
+    config.interpolation_time = task.at("interpolation_time").get<double>();
+    config.run_command_timeout = task.at("run_command_timeout").get<double>();
+    config.controller = task.at("controller").at("type").get<std::string>();
+    config.grav_scale = task.at("grav_scale").get<double>();
+    for (const auto& b : task.at("keepout_boxes")) {
       RobotConfig::KeepoutBox box;
       box.name = b.at("name").get<std::string>();
       for (int i = 0; i < 3; ++i) {
@@ -265,34 +305,6 @@ namespace {
         box.size[i] = b.at("size").at(i).get<double>();
       }
       config.keepout_boxes.push_back(box);
-    }
-
-    const Json& rpy = j.at("imu").at("mount_rpy_deg");
-    config.imu_mount_rpy_deg = {rpy.at(0).get<double>(), rpy.at(1).get<double>(), rpy.at(2).get<double>()};
-
-    for (const auto& ax : j.at("axes")) {
-      AxisConfig a;
-      a.name = ax.at("name").get<std::string>();
-      const Json& d = ax.at("device");
-      a.device_id = d.at("device_id").get<int>();
-      a.comm_ch = d.at("comm_ch").get<int>();
-      a.motdir = d.at("motdir").get<int>();
-      const Json& l = ax.at("lifecycle");
-      a.initial_position = l.at("initial_position").get<double>();
-      a.mech_lim_max = l.at("mech_lim_max").get<double>();
-      a.mech_lim_min = l.at("mech_lim_min").get<double>();
-      a.reset_at_max = (l.at("reset_at").get<std::string>() == "max");
-      a.velocity_limit = Limit(l.at("velocity_limit"));
-      a.accel_limit = Limit(l.at("accel_limit"));
-      a.torque_limit = l.at("torque_limit").get<double>();
-      a.kp_scale = l.at("kp_scale").get<double>();
-      a.kd_scale = l.at("kd_scale").get<double>();
-      if (l.contains("ready_hold")) {
-        const Json& rh = l.at("ready_hold");
-        a.ready_hold = ReadyHold{*MotorStateFromName(rh.at("motor_state").get<std::string>()),
-                                 rh.at("kp_scale").get<double>(), rh.at("kd_scale").get<double>()};
-      }
-      config.axes.push_back(a);
     }
     return config;
   }
@@ -308,12 +320,6 @@ namespace {
   }
 } // anonymous namespace
 
-std::string Normalize(const std::string& json_str) {
-  Json j = ParseText(json_str);
-  NormalizeDom(j);
-  return j.dump();
-}
-
 RobotConfig Parse(const std::string& json_str) {
   Json j = ParseText(json_str);
   NormalizeDom(j);
@@ -324,16 +330,12 @@ RobotConfig LoadFromFile(const std::string& path) {
   return Parse(ReadFile(path));
 }
 
-std::string LoadNormalized(const std::string& path) {
-  return Normalize(ReadFile(path));
-}
-
 std::string ResolveConfigPath() {
   const char* env = std::getenv("ROBOT_CONFIG");
   if (!env || !*env) {
     throw std::runtime_error(
-        "robot_config: 環境変数 ROBOT_CONFIG が未指定です (dataflow の yaml で "
-        "robot_control_manager の env に指定する。例: robot_config/mimic_v2_5.json)");
+        "robot_config: 環境変数 ROBOT_CONFIG が未指定です (dataflow の yaml で、"
+        "このノードの env に指定する。例: robot_config/mimic_v2_5.json)");
   }
   return ResolveRepoPath(env);
 }

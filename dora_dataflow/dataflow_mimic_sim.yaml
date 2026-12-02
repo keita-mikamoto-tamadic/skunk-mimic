@@ -11,7 +11,7 @@
 #
 # 実機との違い:
 #   - mujoco_backend が motor_status と imu_data の両方を出す (imu_node / raw_imu は無い)。
-#     IMU は base_link の site なのでボディ座標で出る。実機の imu_mount_rpy_deg は imu_node が
+#     IMU は base_link の site なのでボディ座標で出る。実機の device.imu.mount_rpy_deg は imu_node が
 #     吸収していて下流には出てこないので、stabilizer から見える imu_data の座標系は同じ。
 #   - DCM の latency 出力・cpu_affinity・SCHED_FIFO は無い。
 #   - モデルは robot_file/mimic_v2_5/scene.xml (手書き: 無限グリッド床・光源・base_link 追従カメラ)
@@ -27,7 +27,7 @@
 #         カメラは base_link 追従 (マウスで回転/ズーム可)、MUJOCO_TRACK=0 で追従なし)
 #   4) cd src/python && uv run dualsense_input/dualsense_input.py
 #        (パッド未接続でも起動する。attach しないと開始バリアで dataflow が待つ)
-#   生データ表示 (任意、pull 型): cd src/python && python3 data_viewer.py
+#   生データ表示 (任意、pull 型): cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
 #                                 python3 tools/gui/web_monitor.py
 #
 # topic inspection (web_monitor / data_viewer.py の dora topic echo) 用に true を維持。
@@ -39,10 +39,9 @@ nodes:
   - id: robot_control_manager
     path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
     env:
-      ROBOT_CONFIG: robot_config/mimic_v2_5.json
+      # robot_config のパスはここ 1 か所 (設定を読む他のノードは *robot_config で同じ値を受け取る)
+      ROBOT_CONFIG: &robot_config robot_config/mimic_v2_5.json
     inputs:
-      # robot_info (設定の JSON) を出し直すタイマー。他のノードは最初の 1 通を受け取ってから動く
-      robot_info_tick: dora/timer/millis/1000
       # 実機 (dataflow_mimic.yaml) と同じく 30ms watchdog は繋がない。
       # 操作元の切り替え: robot_web_gui / dualsense_input のどちらか一方
       # (dora の入力は 1 名前 1 ソース)。下の該当ブロックの有効/無効と揃えること。
@@ -51,15 +50,15 @@ nodes:
       motor_status: mujoco_backend/motor_status
       run_command: stabilizer/run_command
     outputs:
-      - robot_info   # robot_config の JSON (既定値を埋めたもの)。ROBOT_CONFIG を読むのはこのノードだけ
       - motor_commands
       - state_status
       - rcm_status   # RcmStatus: READY 進捗・拒否理由・停止理由 (state_status の詳細版)
 
   - id: stabilizer
     path: ../src/cpp/node/stabilizer/build/stabilizer
+    env:
+      ROBOT_CONFIG: *robot_config
     inputs:
-      robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
       motor_status: mujoco_backend/motor_status
       imu_data: mujoco_backend/imu_data
       state_status: robot_control_manager/state_status
@@ -86,11 +85,11 @@ nodes:
   # この 2 ブロックの有効/無効を必ず揃えること (dataflow_mimic.yaml と同じ運用)。
   #
   # ブラウザ版 (http://localhost:8766/)。今は無効。
-  # 起動: cd src/python && uv run robot_web_gui/robot_web_gui.py
+  # 起動: cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json \
+  #         uv run robot_web_gui/robot_web_gui.py
   # - id: robot_web_gui
   #   path: dynamic
   #   inputs:
-  #     robot_info: robot_control_manager/robot_info   # 設定 (robot_config) は RCM から受け取る
   #     tick: dora/timer/millis/50          # コマンドキュー drain + RUN リトライ用
   #     state_status: robot_control_manager/state_status
   #     imu_data:                            # 角度/角速度の数値表示用 (333Hz、最新値のみ要)

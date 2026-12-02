@@ -141,20 +141,25 @@ candump can1                  # 相手からフレームが流れれば物理層
 
 ## 6. skunk-mimic 側の設定
 
-`robot_config` の `device.comm_ch` でチャンネルを指定する (形の全体は `robot_config/README.md`):
+`robot_config` の `device.bus.comm_ch` でチャンネルを指定する (形の全体は `robot_config/README.md`):
 
 ```json
 {
-  "device": {"transport": "socketcan", "protocol": "moteus", "comm_ch": ["can0", "can1"]},
-  "axes": [
-    {"name": "hip_pitch_r", "device": {"device_id": 50, "comm_ch": 0, "motdir": 1}, "lifecycle": {...}},
-    {"name": "hip_pitch_l", "device": {"device_id": 80, "comm_ch": 1, "motdir": 1}, "lifecycle": {...}}
-  ]
+  "device": {
+    "bus": {"transport": "socketcan", "comm_ch": ["can0", "can1"]},
+    "motor": {
+      "protocol": "moteus",
+      "axes": [
+        {"name": "hip_pitch_r", "device_id": 50, "comm_ch": 0, "motdir": 1, ...},
+        {"name": "hip_pitch_l", "device_id": 80, "comm_ch": 1, "motdir": 1, ...}
+      ]
+    }
+  }
 }
 ```
 
-- `device.comm_ch` = SocketCAN netdev 名の順序付きリスト（必須）。
-- 各 axis の `device.comm_ch` = リストへのインデックス（省略時 0）。
+- `device.bus.comm_ch` = SocketCAN netdev 名の順序付きリスト（必須）。
+- 各軸 (`device.motor.axes[]`) の `comm_ch` = リストへのインデックス（省略時 0）。
 - `device_control_manager` はチャンネル毎に `MotorDriver` を 1 インスタンスずつ
   開く（`Communication` / `MotorDriver` の抽象化はそのまま、`SocketCanComm` 共用）。
 - device_id は**チャンネルをまたいで全体で一意**が必須（settings 系 API が
