@@ -1,27 +1,12 @@
 """FOCTIVE Studio (foctive_checker_gui): FOCTIVE をロボット (dora) の外から直接確かめる GUI。
 
-  cd scripts && uv run foctive_checker_gui can0          # 1 チャンネル
-  cd scripts && uv run foctive_checker_gui can0 can1     # 複数チャンネルを同時に
+  cd scripts && uv run foctive_checker_gui can0 [can1 ...]
   → ブラウザで http://<このマシン>:8780/
 
   ブラウザ ⇄ HTTP/SSE ⇄ この GUI ⇄ 標準入出力の JSON ⇄ foctive_checker (C++) ⇄ CAN
 
-起動時に指定するのは CAN チャンネルだけ。対象のノード数とデバイス ID は画面で指定する
-(ID を全チャンネルに問い合わせ、応答のあったチャンネルに割り当てる)。
-
-CAN とプロトコルは foctive_checker (src/cpp/tool/foctive_checker、device_control_manager と同じ
-FoctiveCanDriver) が持つ。ここはプロトコルを書き写さない: 指令は AxisRef、パラメータの名前・番号・型は
-src/data_format/axis_data.json から生成された src/python/lib/axis_data_format.py から取る。
-
-できること: 各軸の生モード駆動 (電圧 / 電流 / 速度 / 位置 / インピーダンス / カスケード PID / OFF)、
-パラメータの読み書きと EEPROM 保存、初期値ロード、電気角キャリブ、摩擦キャリブ、現在位置の設定、
-電流ステップ (RAM キャプチャ)。
-
-設定モード (読み出しを含む) とキャプチャは「全軸 OFF のときだけ」「同時に 1 件ずつ」。FOCTIVE は設定フレームを
-サーボ OFF として扱い、foctive_checker も処理中は周期送信が止まる。処理中に止めたいときは端末で Ctrl-C
-(完了待ちを打ち切って全軸 OFF を送り、終了する)。
-
-標準ライブラリだけで動く (scripts の環境に追加の依存は無い)。
+プロトコルはここに書き写さない (指令は AxisRef、パラメータの名前・番号・型は生成された axis_data_format.py)。
+使い方と動作の決まりは README.md。
 """
 
 import argparse

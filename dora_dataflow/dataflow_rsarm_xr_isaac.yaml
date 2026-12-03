@@ -1,23 +1,11 @@
-# RSARM × Isaac Sim × XR (Quest クラッチテレオペ)
-#
-#   xr_input (Quest 右グリップ=クラッチ) ──tcp_command──▶ rsarm_controller ──run_command──▶ robot_control_manager ──motor_commands──▶ isaac_sim
-#   rsarm_controller ──tcp_state──▶ xr_input / rsarm_web_input (XY プロット)
-#
-# dataflow_rsarm_isaac.yaml + XR 入力。クラッチ解放中は web GUI のキー操作も効く
-# (tcp_command は engaged の間だけ優先)。クランプ類 (到達球・z床・肘 veto) は rsarm_controller、
-# 初期姿勢への移動は RCM が行う (auto_run が RUN まで自動で進める)。
-#
-# 起動: bash scripts/xr_up.bash isaac (dora + cloudxr + xr_input 一括) → 表示される
-#   view_rsarm.py コマンドを isaaclab コンテナで自分で起動。終了は scripts/xr_down.bash。
-#   詳細・初回セットアップは docker_ws/xr_control/README.md
+# RSARM × Isaac Lab × XR (Quest のクラッチテレオペ): dataflow_rsarm_isaac.yaml + xr_input。
+# 起動は bash scripts/xr_up.bash isaac。詳細は dataflow_rsarm.md「XR」
 _unstable_debug:
   enable_debug_inspection: true
 
 nodes:
 
-  # 状態 (OFF / STOP / READY / RUN) と安全ゲート。モータへの指令 (motor_commands) を出すのはこのノードだけ。
-  # STOP の保持と READY の初期姿勢移動はここが作り、RUN 中は rsarm_controller の run_command を通す
-  # (実機の dataflow と同じ。相手が isaac_sim になるだけ)
+  # 状態と安全ゲート。motor_commands を出すのはこのノードだけ (実機の dataflow と同じ。相手が isaac_sim になるだけ)
   - id: robot_control_manager
     path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
     env:
@@ -42,8 +30,7 @@ nodes:
     outputs:
       - state_command
 
-  # RUN の中身 (run mode: テレオペ、debug mode: 軸ごとの目標) と重力補償。
-  # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
+  # RUN の中身と重力補償。指令は run_command として RCM へ渡す
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:

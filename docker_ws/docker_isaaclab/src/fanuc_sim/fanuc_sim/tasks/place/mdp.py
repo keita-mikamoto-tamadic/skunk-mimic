@@ -1,10 +1,7 @@
 """MDP of placing the red box on the fixed yellow box with the CRX-5iA + 2F-85 (the scene and the env are in
 place_env_cfg.py).
 
-Builds on the lift task (tasks/lift/mdp.py): its actions, grasp check, held check, approach and alignment terms are
-used as they are. Shaped after the SO-101 vial tutorial's placement (IsaacLabTutorial, place_vial): physical
-milestones paid once each, a dense pull toward the goal only while the box is carried and not yet over the target,
-and a success that needs the box released and resting, so letting go is the only profitable continuation.
+Builds on the lift task (tasks/lift/mdp.py). Design and the reasons behind the terms: fanuc_sim.md「place タスク」.
 """
 
 from __future__ import annotations
@@ -104,16 +101,9 @@ def _finger(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 class PlaceProgress(LiftProgress):
-    """Episode-local milestones, latched the first time they hold:
-
-    * ``grasped``: both pads squeeze the box for ``grasp_steps`` consecutive steps (as the lift task),
-    * ``lifted``: the held box's bottom above the yellow top by LIFT_CLEARANCE,
-    * ``over``: the held box low over the middle of the yellow top (OVER_RADIUS, OVER_MAX_GAP),
-    * ``success``: the box placed (see :func:`_placed`) for SUCCESS_STEPS consecutive steps.
-
-    ``held`` (not latched): grasped once and still at the tcp, as the lift task. It stands in for the lift task's
-    progress (``env._lift_progress``), so the lift terms reused here (approach, alignment) read these milestones.
-    """
+    """Episode-local milestones, latched the first time they hold: ``grasped``, ``lifted``, ``over``, ``success``;
+    ``held`` as in the lift task. It stands in for the lift task's progress (``env._lift_progress``), so the lift
+    terms reused here read these milestones. Conditions: fanuc_sim.md「place タスク」."""
 
     def __init__(self, num_envs: int, device, grasp_steps: int = 2):
         super().__init__(num_envs, device, grasp_steps)
@@ -158,10 +148,8 @@ def _progress(env: ManagerBasedRLEnv) -> PlaceProgress:
 
 
 class PlaceSuccessTerm(ManagerTermBase):
-    """Termination that also advances the milestones each step (terminations are computed before rewards).
-
-    Created with the managers, before any term runs, so the lift terms find the PlaceProgress in place.
-    """
+    """Termination that also advances the milestones each step (terminations are computed before rewards). Created
+    with the managers, before any term runs, so the lift terms find the PlaceProgress in place."""
 
     def __init__(self, cfg: TerminationTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
@@ -188,10 +176,7 @@ class PlaceSuccessTerm(ManagerTermBase):
 
 def red_box_dropped(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Back on the ground after it was lifted (dropped, or knocked off the yellow box): nothing left to do.
-
-    A termination only, without a penalty: the lift task's drop penalty taught the policy to stop just below the
-    height that armed it. Ending the episode already costs the success bonus.
-    """
+    A termination only, without a penalty (fanuc_sim.md「place タスク」)."""
     height = env.scene[RED_BOX.name].data.root_pos_w.torch[:, 2] - env.scene.env_origins[:, 2]
     return _progress(env).lifted & (height < RED_REST_HEIGHT + 0.005)
 
@@ -199,11 +184,8 @@ def red_box_dropped(env: ManagerBasedRLEnv) -> torch.Tensor:
 def unstable_robot(
     env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"), max_joint_vel: float = 12.0
 ) -> torch.Tensor:
-    """Non-finite or extreme velocity on the ``asset_cfg`` joints.
-
-    The place task watches the arm and finger_joint only: the 2F-85's passive linkage joints rattle past 12 rad/s
-    while the fingers squeeze the box, which cut 15-56% of the episodes, mostly while the box was carried.
-    """
+    """Non-finite or extreme velocity on the ``asset_cfg`` joints (the place task watches the arm and finger_joint
+    only: fanuc_sim.md「place タスク」)."""
     vel = env.scene[asset_cfg.name].data.joint_vel.torch[:, asset_cfg.joint_ids]
     return (~torch.isfinite(vel).all(dim=-1)) | (vel.abs().amax(dim=1) > max_joint_vel)
 
@@ -226,11 +208,8 @@ def progress_flags(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 class MilestoneReward(ManagerTermBase):
-    """Pay each milestone (grasped, lifted, over) once per episode, weighted 1 / 2 / 4.
-
-    Milestones already set on the first step of an episode are not paid: a start from a recorded grasped state is
-    not a grasp.
-    """
+    """Pay each milestone (grasped, lifted, over) once per episode, weighted 1 / 2 / 4. Milestones already set on the
+    first step of an episode are not paid: a start from a recorded grasped state is not a grasp."""
 
     def __init__(self, cfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
@@ -253,12 +232,7 @@ class MilestoneReward(ManagerTermBase):
 
 class TransportProgressReward(ManagerTermBase):
     """While held and not yet over the target: pay each new closest approach of the red box to the goal, in units of
-    ``scale`` [m] and clipped to 1.
-
-    The carry counterpart of ApproachProgressReward, with the same gradient 36 cm from the goal as 2 cm away: the
-    exp bump of :func:`transport_reward` alone is flat there, and the box was never lifted. Only new bests pay (as
-    the lift task's lift term), so carrying the box back and forth earns nothing.
-    """
+    ``scale`` [m] and clipped to 1. The carry counterpart of ApproachProgressReward (fanuc_sim.md「place タスク」)."""
 
     def __init__(self, cfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
@@ -278,11 +252,8 @@ class TransportProgressReward(ManagerTermBase):
 
 
 def transport_reward(env: ManagerBasedRLEnv, std: float = 0.1) -> torch.Tensor:
-    """While held and not yet over the target: exp(-(red box to goal distance) / std).
-
-    Stops once over the target, so opening the fingers is what pays next. No such bump before the grasp: a policy
-    that cannot grasp yet would hover in it (the tutorial's finding, and this project's alignment term).
-    """
+    """While held and not yet over the target: exp(-(red box to goal distance) / std). Stops once over the target,
+    so opening the fingers is what pays next (fanuc_sim.md「place タスク」)."""
     progress = _progress(env)
     distance = torch.norm(red_box_to_goal(env), dim=1)
     return (progress.held & ~progress.over).float() * torch.exp(-distance / std)
@@ -293,11 +264,8 @@ def success_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 def yellow_box_contact(env: ManagerBasedRLEnv, threshold: float = 1.0) -> torch.Tensor:
-    """Number of watched robot links pushing on the yellow box with more than ``threshold`` [N].
-
-    The box is kinematic: it does not give way, so a policy could lean the arm on it, and on the real robot the arm
-    or the box would break.
-    """
+    """Number of watched robot links pushing on the yellow box with more than ``threshold`` [N] (the box is
+    kinematic, so a policy could lean the arm on it: fanuc_sim.md「place タスク」)."""
     count = torch.zeros(env.num_envs, device=env.device)
     for name in YELLOW_CONTACT_LINKS:
         forces = env.scene.sensors[f"{name}_yellow_box"].data.normal_force_matrix_w.torch  # (envs, 1, 1, 3)

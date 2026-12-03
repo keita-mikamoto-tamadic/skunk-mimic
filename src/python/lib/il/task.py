@@ -1,13 +1,6 @@
 """Task: 1 つのタスクが決めること。タスクを足すときは tasks/<名前>.py でこれを埋めて tasks/__init__.py に登録する。
 
-変換 (lerobot_ws)・方策サーバー・実行ノード (rsarm_policy)・シム (rsarm_sim) は Task を受け取って動き、
-タスク固有の値を自分では持たない。
-
-言葉:
-  信号   ロボットの生の値。デモのファイルのキー (joint_pos, goal, box …) と同じ名前で扱う
-  ステップ 方策の 1 周期。``steps`` は信号ごとの (N, 次元) 配列をまとめた dict (N ステップぶん)
-  観測   方策の入力。項 (obs_terms) を順に並べた (N, obs_dim)
-  行動   方策の出力。成分 (action) を順に並べた (N, len(action))
+言葉 (信号・ステップ・観測・行動) と各欄の説明は il.md「言葉」「Task」。
 """
 
 from __future__ import annotations

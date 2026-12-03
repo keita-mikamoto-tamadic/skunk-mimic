@@ -1,48 +1,7 @@
 """rsarm_web_input — RSARM テレオペ用ブラウザ GUI + 学習デモ記録 (dora ノード)。
 
-    ブラウザ (キー入力/XY プロット/記録ボタン) ⇄ 本ノード ──drive_command──▶ rsarm_controller
-    rsarm_controller ──tcp_state──▶ 本ノード (TCP 実測/目標/作業球 — 幾何の正本はコントローラ)
-    DCM / isaac_sim ──motor_status──▶ 本ノード (記録用の関節状態)
-    robot_control_manager ──motor_commands──▶ 本ノード (記録用の関節指令角)
-    isaac_sim / realsense_box ──box_pose──▶ 本ノード (箱位置: シム真値 or RealSense 推定)
-    本ノード ──home_command──▶ rsarm_controller (初期姿勢ボタン → 再ホーミング)
-    realsense_camera ──image──▶ 本ノード (配線してあれば、ページにカメラ画像を出し、記録中は保存もする)
-
-dataflow に run_node.bash 経由で spawn される (dataflow_rsarm*.yaml)。キー割当はブラウザ側
-(矢印 = ±x/±y、W/S = ±z。ページにフォーカスしていれば OK)。ブラウザは押下状態を
-100 ms ごとに POST /drive {x,y,z} で送り、本ノードは 20 ms tick で DriveCommand
-(forward=x, yaw=y, height=z の読み替え) を送出する。ブラウザが 300 ms 黙ったら 0
-(rsarm_controller 側にも同じ 300 ms ガードがあるので二重に安全)。
-
-記録: ●スタート → ■ゴール(保存) / ✕破棄。保存するファイル (demo_NNN.npz と demo_NNN_image.npz) の形式は
-src/python/lib/il/demo.py にあり、読む側 (lerobot_ws の変換など) と同じ定義を使う。
-motor_status イベントごとに 1 サンプル: t, joint_pos, joint_vel + 最新の joint_cmd/tcp/goal/drive/box。
-joint_cmd は関節の位置指令 [rad] (motor_commands の ref_val)。その実測値を測った時点でモータが
-保持していた指令 = 1 周期前に送られたもの。motor_commands を配線していない dataflow では nan。
-tcp は指令角の FK で goal と同じ値 (実測の TCP が要るなら joint_pos から FK で求める)。
-box は BoxPose [x,y,z,yaw] (box_valid=0 の間は直前値のまま。未受信なら nan)。
-⌂初期姿勢は home_command を送り、rsarm_controller が初期姿勢へ戻す (記録中なら破棄)。
-
-画像の記録 (image 入力を配線した dataflow のみ): ●スタート〜■ゴールの間に届いた画像を縮小して
-JPEG にし、demo_NNN.npz と同じ時刻軸で demo_NNN_image.npz に保存する (✕破棄・⌂初期姿勢では捨てる)。
-1 デモの画像が RSARM_DEMO_IMAGE_MAX_MB を超えたら、以降の画像は保存しない (関節などの記録は続く)。
-
-カメラ画像の表示 (image 入力を配線した dataflow のみ): ページの右側に、保存と同じ大きさ・品質の画像を
-GET /camera (MJPEG) で流す。箱の推定位置を重ねる (表示だけ。保存する画像には描かない):
-緑の丸 + 線 = 検出中 (線は yaw の向き)、赤の丸 = ロスト中 (最後に検出できた位置)。
-印を出すには robot_config の device.camera.extrinsic (カメラの外部パラメータ) が要る。
-ページを開いている間だけ変換する (誰も見ておらず記録中でもなければ、画像には触らない)。
-
-環境変数:
-  RSARM_WEB_PORT   既定 8795 (使用中なら +1 ずつ最大 10 個試す)
-  RSARM_DEMO_DIR   npz 保存先の親 (既定 docker_ws/docker_isaaclab/src/rsarm_sim/data/demos)。
-                   dataflow 実行 1 回ごとに直下へ run_YYYYmmdd_HHMMSS/ を作り (初回保存時)、
-                   その回のエピソードは demo_001.npz, demo_002.npz, ... とベタ置き
-  RSARM_DEMO_IMAGE_SIZE    保存する画像の大きさ (既定 640x360)
-  RSARM_DEMO_IMAGE_JPEG    JPEG 品質 1〜100 (既定 85)
-  RSARM_DEMO_IMAGE_MAX_MB  1 デモあたりの画像の上限 [MB] (既定 100。0 で画像を保存しない)
-  ROBOT_CONFIG     robot_config JSON (必須)。軸の名前と、カメラの外部パラメータの場所を取る
-  FOCTIVE_ROBOT_GUI_PORT  緊急サーボ OFF (Esc / ボタン) の送り先 = foctive_robot_gui のポート (既定 8790)
+ブラウザの入力を drive_command として rsarm_controller に送り、motor_status ごとに 1 サンプルのデモを記録する。
+入出力・記録する値・画像の扱い・環境変数は rsarm_web_input.md。
 """
 
 import json
@@ -124,10 +83,7 @@ def draw_box(cv2, img: np.ndarray, box, extrinsic, intr):
 
 class ImageRecorder:
     """カメラ画像を縮小 + JPEG にして、記録中は溜め、ページを開いている間は表示用に配る。
-
-    縮小と圧縮 (1 枚 2〜3 ms) は別スレッドで行う: dora のイベントループで行うと、その間
-    motor_status の受信が遅れて関節サンプルの時刻が乱れるため。追いつかない分は捨てる。
-    """
+    変換は別スレッドで行う (イベントループで行うと motor_status の受信が遅れる)。追いつかない分は捨てる。"""
 
     def __init__(self):
         w, _, h = os.environ.get("RSARM_DEMO_IMAGE_SIZE", "640x360").partition("x")
@@ -279,8 +235,7 @@ class Handler(GuiHandler):
                     idle += 0.5
                     continue
                 seq, idle = new, 0.0
-                # 区切りを画像の直後に送る: ブラウザは次の区切りを見てから 1 枚を表示するので、
-                # 次の画像と一緒に送ると表示が 1 枚ぶん (33 ms) 遅れる
+                # 区切りを画像の直後に送る (次の画像と一緒に送ると表示が 1 枚ぶん遅れる)
                 self.wfile.write(b"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)
                                  + jpeg + b"\r\n--frame\r\n")
         except OSError:                     # ブラウザが閉じた

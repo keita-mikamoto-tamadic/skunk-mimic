@@ -1,7 +1,5 @@
-// src/cpp/node/stabilizer/main.cpp
-// バランス制御ノード: IMU + モーター状態から run_command を生成
-// state_status が RUN の時のみ制御計算＋送信
-// Controller 実装は robot_config の motion_task.controller.type で選択
+// stabilizer: IMU とモータ状態から run_command を作るバランス制御ノード (RUN の間だけ出す)。
+// 詳細は stabilizer.md
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -17,9 +15,6 @@
 #include "angle_pid_controller.hpp"
 #include "lqr_controller.hpp"
 #include "body_state_ekf.hpp"
-
-// config パスは環境変数 ROBOT_CONFIG で指定する (必須)。読むのは device.motor の軸、model.mjcf、
-// motion_task.controller。相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
 
 // 入出力ID
 constexpr const char* kInputMotorStatus  = "motor_status";
@@ -68,9 +63,7 @@ int main() {
     State prev_state = State::OFF;
     ImuData imu_data = {};
 
-    // 走行指令 (dualsense_input など)。300ms 途絶で 0 扱い — 送り側が
-    // 生きていれば ~50Hz で来る。パッド切断時は送り側が 0 を送るが、
-    // プロセスごと死んだ場合 (SIGKILL 等) はそれも来ないため受け側でも守る
+    // 走行指令。300 ms 途絶えたら 0 として扱う (stabilizer.md「走行指令の途絶」)
     DriveCommand drive_command = {};
     auto last_drive_rx = std::chrono::steady_clock::time_point{};
     constexpr auto kDriveTimeout = std::chrono::milliseconds(300);
@@ -134,17 +127,13 @@ int main() {
             else if (id == kInputMotorStatus) {
                 auto motor_status = ReceiveStructArray<AxisAct>(arr, axis_count);
 
-                // EKF 更新 (コントローラ非依存、状態にもよらず常時)。
-                // 入力は IMU (常時) とホイール速度 (moteus はサーボ OFF でもエンコーダを
-                // 返す) なので、OFF/STOP で止める理由がない。静止時のドリフト観察にも
-                // 常時更新が要る。CAN 無応答の軸は「観測なし」として Correct を飛ばす
+                // EKF は状態によらず常に更新する (stabilizer.md「並進速度の推定 (EKF)」)
                 if (wheel_r != SIZE_MAX) {
                     double pitch = imu_data.pitch;
                     double pitch_rate = imu_data.gy;
                     double ax_forward = imu_data.ax * std::cos(pitch)
                                       + imu_data.az * std::sin(pitch);
-                    // 非有限値は EKF を永久に汚染する (NaN は Predict/Correct で消えない)。
-                    // 入力を検査し、それでも状態が壊れたら Init で立て直す
+                    // 非有限値は EKF を壊したままにするので、入力を確かめ、壊れたら Init で立て直す
                     const bool imu_ok = std::isfinite(pitch) && std::isfinite(pitch_rate)
                                      && std::isfinite(ax_forward);
                     const bool wheels_ok =
@@ -160,26 +149,14 @@ int main() {
                         ekf.Predict(static_cast<float>(kTickSec),
                                     static_cast<float>(ax_forward));
 
-                        // 観測: 重心の対地前進速度 (前 = +ω の向き = PID と同じ frame)。
-                        //   motor_status.velocity はエンコーダ値 = 車体に対するホイールの
-                        //   相対角速度なので、対地では車体のピッチ回転 φ̇ が加わる:
-                        //     車軸の対地速度  = r * (ω + φ̇)
-                        //     重心はさらに    + L * cosφ * φ̇  (ピッチで重心が前後に動く分)
-                        //   → v_body = r*ω + (r + L*cosφ) * φ̇
-                        //   (以前は r*φ̇ が抜けていて、1 rad/s あたり 7.8 cm/s の系統誤差だった)
-                        //
-                        //   φ̇ = -gy。IMU の gy は d(pitch)/dt と符号が逆 (Spresense firmware の
-                        //   角速度と quaternion の軸規約の違い。取り付け回転は両方に同じく掛かるので
-                        //   config では直らない)。実機で確認済み (2026-08-29): +gy のまま入れると
-                        //   車体を前に倒したとき vel が負に振れる。angle_pid が D 項に -pitch_rate_ を
-                        //   渡しているのも同じ理由と思われる
+                        // 観測 = 重心の対地前進速度: v_body = r*ω + (r + L*cosφ)*φ̇、φ̇ = -gy
+                        // (式の導出と符号の根拠は stabilizer.md「観測の式」)
                         double wheel_vel_avg =
                             (motor_status[wheel_r].velocity + motor_status[wheel_l].velocity) / 2.0;
                         const double pitch_dot = -pitch_rate;
                         double v_body = kWheelRadius * wheel_vel_avg
                                       + (kWheelRadius + kCoMHeight * std::cos(pitch)) * pitch_dot;
-                        // ホイールが CAN 無応答 (fault=255, velocity=0) のときは「静止観測」
-                        // ではなく「観測なし」。Predict だけで繋ぐ
+                        // 車輪が無応答 (fault=255) なら「観測なし」。Predict だけで繋ぐ
                         if (wheels_ok) ekf.Correct(static_cast<float>(v_body));
                     }
                     if (!std::isfinite(ekf.est_velocity()) || !std::isfinite(ekf.est_position())) {

@@ -4,11 +4,9 @@ import torch
 
 
 class EffortLimitedDrive:
-    """Cap the force of one joint's implicit PD drive at run time without touching the physics model.
-
-    The position target is moved so that the drive output kp (target - q) - kd qd equals the clipped one.
-    (Rewriting the sim effort limit instead, write_joint_effort_limit_to_sim_*, rewrites every joint's limit and
-    locked the passive linkage of the Robotiq 2F-85 on PhysX.)
+    """Cap the force of one joint's implicit PD drive at run time without touching the physics model: the position
+    target is moved so that the drive output kp (target - q) - kd qd equals the clipped one
+    (why not the sim effort limit: sim_base.md「EffortLimitedDrive」).
     """
 
     def __init__(self, robot, joint_name: str):

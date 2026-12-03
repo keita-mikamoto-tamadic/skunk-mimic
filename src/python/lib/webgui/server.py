@@ -1,42 +1,7 @@
 """Web GUI ノード共通の HTTP サーバ部品 (標準ライブラリのみ)。
 
-各 GUI ノードは GuiHandler を継承して、自分のページと API だけを書く::
-
-    from lib.webgui import GuiHandler, serve
-
-    class Handler(GuiHandler):
-        page = os.path.join(SCRIPT_DIR, "my_gui.html")
-
-        def get(self, path):                    # "/" と "/_gui/*" 以外の GET
-            if path == "/status":
-                return GUI.snapshot()           # dict / list → JSON で返る
-            return None                         # None → 404
-
-        def post(self, path, body):             # body = リクエスト本文の JSON (dict)
-            if path == "/cmd":
-                GUI.request(body.get("cmd", ""))    # ValueError などは 409 {"ok": false, "error": ...}
-                return {"ok": True}
-            return None
-
-    serve(Handler, PORT, "my_gui")              # daemon スレッドで起動
-
-ページ (HTML) は共通デザインを読み込む::
-
-    <link rel="stylesheet" href="/_gui/gui.css">
-    <script src="/_gui/gui.js"></script>
-
-/_gui/ 以下は static/ のファイル (全 GUI 共通の配色・部品・小道具)。部品の一覧は static/gui.css の先頭を参照。
-
-値を流し続ける表示 (監視グラフなど) は Broadcaster と send_events を使う::
-
-    BROADCAST = Broadcaster()
-    ...
-        def get(self, path):
-            if path == "/stream":
-                self.send_events(BROADCAST)     # ページ側は new EventSource("/stream")
-                return True
-    ...
-    BROADCAST.publish(json.dumps(snapshot))     # どのスレッドからでも
+GuiHandler を継承して get / post を書き、serve() で起動する。値を流し続ける表示は Broadcaster と
+send_events。使い方は webgui.md。
 """
 
 import json

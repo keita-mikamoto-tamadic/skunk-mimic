@@ -14,13 +14,8 @@ from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverse
 class IncrementalJointPositionAction(JointPositionAction):
     """Joint targets moved by a bounded increment per physics step: target += scale * clip(action, -1, 1).
 
-    The increment is applied on every physics step (``apply_actions``), so ``decimation`` times per policy step, as a
-    step change. Kept so for the policies trained with it (CRX lift / place); :class:`InterpolatedJointPositionAction`
-    moves by ``scale`` per policy step, interpolated over its physics steps.
-
-    The target is kept between steps rather than re-based on the measured position (Isaac Lab's relative action):
-    re-basing gives the drive no error to hold against gravity, so an arm would sag at zero action. The target stays
-    within ``max_lead`` [rad] of the measured position, so it cannot wind up while the arm is blocked.
+    The target is kept between steps (not re-based on the measured position) and stays within ``max_lead`` of it.
+    Why, and how it differs from the interpolated action: sim_base.md「RL タスクのアクション」.
     """
 
     cfg: IncrementalJointPositionActionCfg
@@ -65,11 +60,8 @@ class IncrementalJointPositionActionCfg(JointPositionActionCfg):
 
 
 class InterpolatedJointPositionAction(IncrementalJointPositionAction):
-    """Joint targets moved by ``scale * clip(action, -1, 1)`` per policy step, linearly over its physics steps.
-
-    The policy gives the end point of the step; the start point is where the previous step ended. Each physics step
-    (``decimation`` per policy step) gets the next point of the line, so the drive sees no step change.
-    """
+    """Joint targets moved by ``scale * clip(action, -1, 1)`` per policy step, linearly over its physics steps
+    (sim_base.md「RL タスクのアクション」)."""
 
     cfg: InterpolatedJointPositionActionCfg
 
@@ -127,9 +119,7 @@ class InterpolatedDifferentialIKActionCfg(DifferentialInverseKinematicsActionCfg
     """Isaac Lab's differential IK action with the tcp goal kept between policy steps and interpolated over its
     physics steps (:class:`~sim_base.diff_ik_action.InterpolatedDifferentialIKAction`). ``scale``: largest goal move
     per policy step [m]; the controller must take an absolute position command (``use_relative_mode=False``).
-
-    The policy's action is still an increment: tools that read the controller cfg as an absolute command (Isaac Lab's
-    zero agent sends the current tcp as a "hold" action) misjudge it; zero actions hold here."""
+    The action is still an increment: zero actions hold (sim_base.md「InterpolatedDifferentialIKAction」)."""
 
     class_type: type | str = "sim_base.diff_ik_action:InterpolatedDifferentialIKAction"
     max_goal_lead: float = 0.03

@@ -1,63 +1,6 @@
-/**
- * rsarm_controller: RSARM の RUN の中身 (TCP 直交空間テレオペ / debug / debug-sin) と重力補償
- *
- *   foctive_robot_gui ──state_command──▶ robot_control_manager ──motor_commands──▶ DCM / isaac_sim
- *                                              ▲ run_command  (RUN 中の指令)
- *                                              ▲ ff_torque    (重力補償トルク)
- *                                        rsarm_controller ◀── state_status / motor_commands (RCM)
- *   foctive_robot_gui ──arm_command / gain_command──▶  〃   ◀── motor_status (DCM)
- *   rsarm_web_input   ──drive_command / home_command──▶ (RUN の run mode のみ有効)
- *   xr_input          ──tcp_command──▶                 (同上)
- *   rsarm_policy      ──policy_command──▶              (同上。学習した方策)
- *
- * 状態 (OFF / STOP / READY / RUN)、サーボの入り切り、初期姿勢への移動 (READY)、フォルト処理は
- * robot_control_manager (RCM) が持つ。このノードは RUN の動き方だけを持つ:
- *   - RCM が RUN の間、run_command を出す。RCM がそれを motor_commands として通す
- *     (PURE_IMPEDANCE = FOCTIVE msg_bit 8: pos / vel / FF トルク + kp/kd scale をファームがそのまま使う。
- *      kd 項の基準 = 軌道の速度。モータ側のプロファイルを通さないので、補間軌道は全てここで作る)
- *   - 常に ff_torque (重力補償トルク) を出す。RCM は自分で指令を作っている間 (STOP / READY) それを足す。
- *     基準の位置は RCM の指令位置 (motor_commands)。サーボ OFF の軸は実測位置
- * motor_status 駆動 (周期 = DCM の tick)。
- *
- * RUN に入るとき (state_status が RUN になった瞬間): RCM が保持している指令位置とゲインから始める
- * (motor_commands から取る。最初の run_command がそこから離れていると RCM が通さない)。
- *
- * RUN の動き方 (mode。RUN 以外で切替):
- *   run   : drive_command (速度積分) / tcp_command (XR クラッチ、絶対位置) /
- *           policy_command (方策、1 周期後のゴール) で TCP ゴールを動かし、frame_ik (Pinocchio 減衰付き LS,
- *           毎周期 1 反復) で関節目標にする。home_command で現在の指令から initial_position へ
- *           interpolation_time で戻る
- *   debug : 軸ごとの目標 (SET_TARGET) へ最小ジャーク (5 次多項式) 軌道で移動。目標変更時は
- *           現在の位置・速度・加速度から再計画するので途中で変えても連続。FF トルク付き
- *   debug-sin : 軸ごとのサイン波 (SIN_START / SIN_STOP)
- *
- * ゲイン (kp/kd scale): RUN に入るときは RCM が使っていた値。RUN 中は gain_command (AxisGain、0..2) で
- * 変えられる (同じ gain_command を RCM も受けていて、STOP / READY 中はそちらが使う)。
- *
- * 作業空間の安全 (run mode):
- *   - 球面クランプ: 肩 3 軸の交点 P からの距離 |goal−P| <= r_max (肘の伸び切り防止、
- *     r_max は URDF の実寸 L1/L2 と RSARM_ELBOW_MIN から余弦定理で算出)
- *   - z 床: goal.z >= RSARM_Z_MIN (テーブル天板 + 余裕)
- *   - drive_command が 300 ms 途絶したら速度 0 (dualsense 切断対策、stabilizer と同じ)
- *   - 肘キープアウト veto (config の keepout_boxes)
- * debug の目標は機械リミットにクランプ。RCM も run_command の位置を機械リミットに収める。
- *
- * 環境変数:
- *   ROBOT_CONFIG           robot_config JSON (必須)。model.urdf が要る
- *   RSARM_TCP_FRAME        目標フレーム名 (既定 "tcp")
- *   RSARM_MAX_VEL          TCP 速度スケール [m/s] (既定 0.25)
- *   (重力補償の倍率は環境変数ではなく robot_config の grav_scale が初期値、GUI から変更: ArmCommand SET_GRAV_SCALE)
- *   RSARM_Y_MAX            TCP ゴールの y 上限 [m] (既定 0.1。支柱側へ行かせない)
- *   RSARM_Y_MIN            TCP ゴールの y 下限 [m] (既定 -0.25)
- *   RSARM_XR_OMEGA         XR 絶対指令をならす 2 次フィルタの角周波数 [rad/s] (既定 30 = 遅れ約 60 ms)
- *   RSARM_POLICY_DT        policy_command の周期 [s] (既定 0.02 = rsarm_policy の tick)
- *   RSARM_MAX_ACC          キーテレオペのゴール速度の加速度上限 [m/s²] (既定 0.5)
- *   RSARM_ELBOW_MIN        許容する肘の最伸展角 [rad] (既定 -0.35、0 = 伸び切り)
- *   RSARM_Z_MIN            TCP 高さの下限 [m] (既定 -0.265 = テーブル天板 -0.290 + 25 mm)
- *   RSARM_KEEPOUT_MARGIN   キープアウト直方体のマージン [m] (既定 0.02)
- *   RSARM_ELBOW_RADIUS     肘構造物の半径 [m] (既定 0.04。キープアウト判定で膨らませる)
- *   RSARM_DEBUG_MAX_VEL    debug 軌道のピーク速度上限 [rad/s] (既定 1.0、超えると所要時間を延長)
- */
+// rsarm_controller: RSARM の RUN の中身 (TCP 直交空間テレオペ / debug / debug-sin) と重力補償。
+// 状態は RCM が持ち、このノードは state_status に従って run_command と ff_torque を出す。
+// 入出力・環境変数・作業空間の制限は rsarm_controller.md
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -226,8 +169,7 @@ int main() {
     return 1;
   }
 
-  // IK を robot_config の機械リミット内に制限する (URDF のリミットは ±2π で実機のストッパーより
-  // 広い。制限しないとテレオペの指令がストッパー角を超え、肘の保護もその仮想の姿勢で判定される)
+  // IK を robot_config の機械リミット内に制限する (URDF のリミットは実機のストッパーより広い)
   for (int i = 0; i < n; ++i) {
     ik.NarrowLimit(i, config.axes[i].mech_lim_min, config.axes[i].mech_lim_max);
   }
@@ -241,21 +183,17 @@ int main() {
   const double policy_dt = EnvDouble("RSARM_POLICY_DT", 0.02);
   const double elbow_min = EnvDouble("RSARM_ELBOW_MIN", -0.35);
   const double z_min = EnvDouble("RSARM_Z_MIN", -0.265);
-  // TCP ゴールの y 上限 [m]。これより +y 側 (テーブルの支柱側) へ行くと肘が支柱のキープアウトに
-  // 当たり、避けながら進んで肘の向きが変わってしまうので、TCP の指令側で手前に止める
+  // TCP ゴールの y 上限 [m] (支柱側。rsarm_controller.md「y の上限」)
   const double y_max = EnvDouble("RSARM_Y_MAX", 0.1);
-  // TCP ゴールの y 下限 [m] (支柱と反対側)。上限と同じく面に沿って x / z へは動ける
+  // TCP ゴールの y 下限 [m] (支柱と反対側)
   const double y_min = EnvDouble("RSARM_Y_MIN", -0.25);
   // キープアウト AABB のマージン (TCP 先端球 半径 ~15 mm + 余裕)
   const double keepout_margin = EnvDouble("RSARM_KEEPOUT_MARGIN", 0.02);
-  // 肘構造物の半径 [m]。肘 (A400 原点) は FK で出る既知の点なので、
-  // この半径で膨らませてキープアウト判定に加える (リンク胴体の近似保護)
+  // 肘構造物の半径 [m]。この分だけキープアウトを膨らませて判定する
   const double elbow_radius = EnvDouble("RSARM_ELBOW_RADIUS", 0.04);
   const double debug_max_vel = EnvDouble("RSARM_DEBUG_MAX_VEL", 1.0);
 
-  // 作業空間の球: 肩 3 軸 (pitch@A100, roll@A200, yaw@A300) は 1 点 P で交わる球面肩
-  // (P = (A100.x, A300.y, A100.z))。|tcp−P| は肘角だけの関数なので、肘を elbow_min 以上
-  // 曲げておく条件は |goal−P| <= sqrt(L1² + L2² + 2 L1 L2 cos(elbow_min)) に等価
+  // 作業空間の球: 肩 3 軸の交点 P からの距離を r_max 以下にする (rsarm_controller.md「到達球」)
   Eigen::VectorXd q0 = Eigen::VectorXd::Zero(n);
   Eigen::Vector3d a100, a300, a400;
   if (!ik.FramePosByName("A100", q0, &a100) || !ik.FramePosByName("A300", q0, &a300) ||
@@ -297,8 +235,7 @@ int main() {
   }
   std::vector<double> target(n, 0.0), torq_ff(n, 0.0);   // debug mode
   std::vector<Quintic> traj(n);
-  // 重力補償: 指令位置でのモデルの重力トルク × grav_scale を FF トルクにする (全状態)。
-  // 初期値は robot_config の grav_scale (無ければ 0 = なし)、GUI から変更可
+  // 重力補償の倍率。初期値は robot_config の grav_scale (無ければ 0 = なし)、GUI から変更可
   double grav_scale =
       std::round(std::clamp(config.grav_scale, 0.0, kGravScaleMax) * 100.0) / 100.0;
   Eigen::VectorXd grav_torq = Eigen::VectorXd::Zero(n);
@@ -338,8 +275,7 @@ int main() {
 
   // ---- RUN の出入り (RCM の state_status に従う) ----
   auto enter_run = [&]() {
-    // RCM が保持している指令位置とゲインから始める (指令も硬さも跳ねない。最初の run_command が
-    // 保持位置から離れていると RCM は通さない)
+    // RCM が保持している指令位置とゲインから始める (指令も硬さも跳ねない)
     if (have_rcm_cmd) {
       for (int i = 0; i < n; ++i) {
         if (rcm_cmd[i].motor_state == MotorState::OFF) continue;
@@ -389,8 +325,7 @@ int main() {
     std::cout << "rsarm_controller: RCM " << StateName(old) << " -> " << StateName(s) << std::endl;
     if (s == State::RUN) enter_run();
     else if (old == State::RUN) leave_run();
-    // 「直前の操作を受け付けなかった」表示は、状態が変わったら消す (状態の操作は RCM 宛てで
-    // このノードを通らないので、ここで消さないと次に arm_command が通るまで残り続ける)
+    // 「直前の操作を受け付けなかった」表示は、状態が変わったら消す
     error = kErrNone;
     status_dirty = true;
   };
@@ -402,7 +337,6 @@ int main() {
   };
 
   // gain_command: RUN 中に送る kp/kd scale を変える。RUN 以外は RCM が同じ gain_command を使う
-  // (RUN に入るときに RCM の値を引き継ぐ) ので、ここでは何もしない
   auto handle_gain_command = [&](const std::vector<AxisGain>& gains) {
     if (state != State::RUN) return;
     for (const auto& g : gains) {
@@ -447,8 +381,7 @@ int main() {
           if (!std::isnan(ac.torq)) torq_ff[i] = ac.torq;
           if (std::isnan(ac.pos)) continue;
           target[i] = clamp_lim(i, ac.pos);
-          // 所要時間: 指定値 (最短 kMinMoveTime)。最小ジャークのピーク速度 1.875·|Δ|/T が
-          // 上限を超えるなら延長する
+          // 所要時間: 指定値 (最短 kMinMoveTime)。ピーク速度 1.875·|Δ|/T が上限を超えるなら延ばす
           double dur = std::max(std::isnan(ac.move_time) ? 0.0 : ac.move_time, kMinMoveTime);
           dur = std::max(dur, 1.875 * std::abs(target[i] - q_cmd[i]) / debug_max_vel);
           traj[i].Plan(q_cmd[i], v_cmd[i], a_cmd[i], target[i], dur);
@@ -470,8 +403,7 @@ int main() {
           if (sins[i].active || traj[i].active) return reject("その軸は動作中 (先に停止)");
         }
         for (int i : ax) {
-          // 片側 = 今の指令位置、反対側 = 指定 pos (機械リミットにクランプ)。
-          // 周期: 指定値 (最短 kMinMoveTime)。ピーク速度 π·|amp|/T が上限を超えるなら延長
+          // 片側 = 今の指令位置、反対側 = 指定 pos。周期はピーク速度 π·|amp|/T が上限を超えるなら延ばす
           auto& sm = sins[i];
           sm.p0 = q_cmd[i];
           sm.amp = clamp_lim(i, ac.pos) - sm.p0;
@@ -517,8 +449,7 @@ int main() {
     for (int i = 0; i < n; ++i) {
       s.target[i] = target[i];
       s.torq_ff[i] = torq_ff[i];
-      // 表示は「いま足されているトルク」。サーボ OFF 中は足されていないので 0 (ff_torque 出力は OFF 中も
-      // 計算値を出し続ける: サーボ ON の瞬間から RCM が使えるように)
+      // 表示は「いま足されているトルク」。サーボ OFF 中は 0 (ff_torque の出力は OFF 中も計算値)
       s.grav_torq[i] = (state == State::OFF) ? 0.0 : grav_torq[i];
     }
     ZeroCopySendStructArray(node, kOutputArmStatus, st);
@@ -570,7 +501,7 @@ int main() {
     }
     if (id == kInputDriveCommand) {
       if (!IsOne<DriveCommand>(arr)) continue;
-      const auto& dc = ZeroCopyReceiveStruct<DriveCommand>(arr);  // ReceiveValue はスカラ用 (C++20 の括弧集成体初期化で構造体にも通ってしまい、先頭バイト以外ゼロになる罠)
+      const auto& dc = ZeroCopyReceiveStruct<DriveCommand>(arr);  // ReceiveValue はスカラ用 (dora_helpers.md)
       // forward → +x, yaw → +y, height → +z (RSARM 用の読み替え)
       drive << std::clamp(dc.forward, -1.0, 1.0),
                std::clamp(dc.yaw, -1.0, 1.0),
@@ -622,8 +553,7 @@ int main() {
     std::vector<double> torq(n, 0.0);
     switch (state) {
       default:
-        // RUN 以外: 指令は RCM が作っている。重力補償の基準 = RCM の指令位置
-        // (サーボ OFF の軸は実測位置: SERVO_ON した瞬間の保持位置がそこになる)
+        // RUN 以外: 指令は RCM が作っている。重力補償の基準 = RCM の指令位置 (サーボ OFF の軸は実測)
         for (int i = 0; i < n; ++i) {
           const bool servo_on = have_rcm_cmd && rcm_cmd[i].motor_state != MotorState::OFF;
           q_cmd[i] = servo_on ? rcm_cmd[i].ref_val : meas[i];
@@ -677,35 +607,29 @@ int main() {
         }
 
         {
-          // ゴール更新: XR クラッチ係合中は絶対位置指令が優先、それ以外は drive の速度積分。
-          // どちらの経路でも後段のクランプ (z 床・断面円・肘 veto) は同じに通る
+          // ゴール更新: XR → 方策 → drive の順に優先。後段のクランプはどの経路でも同じに通る
           const Eigen::Vector3d goal_start = goal;
           const bool xr_active = tcp_cmd_engaged &&
               tcp_cmd_rx_time > 0.0 && now - tcp_cmd_rx_time < kTcpCmdTimeout;
           const bool policy_active = !xr_active && policy_engaged &&
               policy_rx_time > 0.0 && now - policy_rx_time < kTcpCmdTimeout;
-          // XR のクラッチを離したら (方策が止まったら) その場で止める (デッドマン。速度を持ち越して惰行させない)
+          // XR のクラッチを離した・方策が止まった → その場で止める (デッドマン)
           if (xr_prev && !(xr_active || policy_active)) goal_vel.setZero();
           xr_prev = xr_active || policy_active;
           if (policy_active) {
             // 方策の指令 = 1 周期 (policy_dt) 後のゴール。受信から policy_dt 後に着くよう等速で進める
-            // (周期の間の補間はここで行う。デモのゴールは XR のフィルタを通った後の値なので、
-            // 方策の出力を XR と同じフィルタに通すと二重に遅れる)。速度は max_vel で制限
+            // (XR のフィルタには通さない。rsarm_controller.md「TCP ゴールの作り方」)
             const double remain = policy_rx_time + policy_dt - now;
             goal_vel = (policy_cmd - goal) / std::max({remain, dt, 1e-3});
             if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
             goal += goal_vel * dt;
           } else if (xr_active) {
-            // XR の絶対指令は 60 Hz 程度でしか更新されない。そのまま追うと 3 ms の制御周期では
-            // 「1 周期で跳んで数周期止まる」階段になり、速度指令 (kd 項の基準) が毎回跳ねる。
-            // 臨界減衰の 2 次フィルタでゴールを指令へ寄せ、速度を連続にする (遅れ ≈ 2/ω)。
-            // 速度は max_vel で制限 (係合直後の不連続・通信飛び対策)
+            // XR の絶対指令は更新が粗いので、臨界減衰の 2 次フィルタでゴールを寄せて速度を連続にする
             goal_vel += (xr_omega * xr_omega * (tcp_cmd - goal) - 2.0 * xr_omega * goal_vel) * dt;
             if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
             goal += goal_vel * dt;
           } else {
-            // drive の staleness → 目標速度 0。ゴール速度は max_acc で目標速度へ寄せる
-            // (キーのオン・オフで速度を階段にしない = 台形の速度プロファイル)
+            // drive が途絶えたら目標速度 0。ゴール速度は max_acc で目標速度へ寄せる (台形の速度プロファイル)
             const Eigen::Vector3d v_des =
                 (drive_rx_time > 0.0 && now - drive_rx_time < kDriveTimeout)
                     ? Eigen::Vector3d(drive * max_vel) : Eigen::Vector3d::Zero();
@@ -716,21 +640,17 @@ int main() {
             goal += goal_vel * dt;
           }
 
-          // 作業空間クランプ。z は独立にクランプ (床は滑ってよい)。到達球の端では滑らせない:
-          // この周期の移動ベクトルを、向きを変えずに球面に当たる所で打ち切る (端で外向きに
-          // 押し続けても止まるだけ)。射影すると接線方向に滑り、戻ったときに同じ TCP 位置でも
-          // 関節 (yaw) の角度が変わってしまう (4 軸の冗長性ぶん、IK の解は経路に依存する)
+          // 作業空間クランプ (rsarm_controller.md「作業空間の制限」)。z / y は独立に収める。
+          // 到達球の端では滑らせず、この周期の移動を球面に当たる所で打ち切る
           const double moved_pre = (goal - goal_start).norm();   // クランプ前にこの周期で進めた量
           goal.z() = std::clamp(goal.z(), z_min, P.z() + r_max - 0.02);
-          // y 上限 = 支柱側へ行かせない、y 下限 = 反対側の端 (どちらも面に沿って x / z へは動ける)
           goal.y() = std::clamp(goal.y(), y_min, y_max);
           {
             const double r_lim = r_max * (1.0 - 1e-9);
             const Eigen::Vector3d s0 = goal_start - P;
             const Eigen::Vector3d d = goal - goal_start;
             const double a = d.squaredNorm();
-            // 始点が球面上 (前の周期に打ち切った位置。丸め誤差で僅かに外のこともある) でも同じ式で
-            // 解ける: 外向きなら t ≈ 0 (動かない)、内向きなら t = 1 (そのまま進む)
+            // 始点が球面上でも同じ式で解ける: 外向きなら t ≈ 0 (動かない)、内向きなら t = 1 (そのまま進む)
             if (a > 0.0 && (goal - P).norm() > r_lim && s0.norm() <= r_max * (1.0 + 1e-6)) {
               // |s0 + t d| = r_lim の大きい方の根 t を 0..1 にクランプ
               const double b = 2.0 * s0.dot(d);
@@ -750,8 +670,7 @@ int main() {
             goal.y() = P.y() + dxy.y();
           }
 
-          // キープアウト直方体 (config の keepout_boxes) は肘の保護専用 — TCP 自体は
-          // 作業対象に近づく必要があるため制限しない (到達球 + z 床のみ)
+          // キープアウト直方体 (config の keepout_boxes) は肘の保護専用。TCP 自体は制限しない
           auto inside_box = [&](const Eigen::Vector3d& pt, double inflate) {
             for (const auto& box : config.keepout_boxes) {
               bool inside = true;
@@ -775,12 +694,9 @@ int main() {
             }
             return best;
           };
-          // 肘 veto: IK ステップを仮実行し、肘 (A400 原点) が肘半径ぶん膨らませた
-          // キープアウトに入るならステップごと棄却する (凍結)。
-          // 肘は肩中心から距離 L1 の球面上を動く既知の点なので FK 1 回で判定できる。
-          // 一度当たったら (elbow_contact)、肘が kElbowRelease 離れるまでは「肘が箱から離れる
-          // ステップ」だけ通す — 箱の面に沿って肘を滑らせない。滑らせると TCP は進めるが、
-          // 腕の余り 1 自由度 (肘の向き) が変わったまま戻ってくる
+          // 肘 veto: IK ステップを仮実行し、肘 (A400 原点) が膨らませたキープアウトに入るなら棄却する。
+          // 一度当たったら、肘が kElbowRelease 離れるまで「箱から離れるステップ」だけ通す
+          // (rsarm_controller.md「肘のキープアウト」)
           const double elbow_inflate = keepout_margin + elbow_radius;
           Eigen::VectorXd q_try = q_cmd;
           ik.Step(goal, q_try, kMaxStep);
@@ -799,9 +715,7 @@ int main() {
             }
           }
           if (veto) {
-            // ゴールを「今の指令姿勢の TCP」へ戻す。前周期のゴールへ戻すだけだと、ゴールが
-            // 指令 TCP より先行している分 (IK の追従遅れ・関節リミット) が残り、その残差だけで
-            // 毎周期 肘が箱へ向かうステップになって、戻りのキーを押しても永久に棄却される
+            // ゴールを「今の指令姿勢の TCP」へ戻す (前周期のゴールへ戻すだけだと棄却が続く)
             goal = ik.FramePos(q_cmd);
             goal_prev = goal;
             goal_vel.setZero();
@@ -811,12 +725,10 @@ int main() {
               std::cout << "rsarm_controller: 肘がキープアウトに接近 — その方向の移動を凍結" << std::endl;
             }
           } else {
-            // kd 項の基準 = 指令位置の時間微分 (debug / READY と同じく軌道の速度を送る)。
-            // ゴール速度はクランプ後に実際に進んだ分へ合わせる (壁に当たった分を溜めない)
+            // kd 項の基準 = 指令位置の時間微分。ゴール速度はクランプ後に実際に進んだ分へ合わせる
             if (dt > 1e-4) {
               v_cmd = (q_try - q_cmd) / dt;
-              // クランプは速度を減らすだけ: クランプがゴールを押し戻した分 (RUN 開始時に
-              // 初期姿勢の TCP が z 床より僅かに下、など) を速度として拾わない
+              // クランプは速度を減らすだけ (クランプがゴールを押し戻した分を速度として拾わない)
               Eigen::Vector3d moved = goal - goal_start;
               if (const double m = moved.norm(); m > moved_pre) moved *= moved_pre / std::max(m, 1e-12);
               goal_vel = moved / dt;
@@ -826,7 +738,6 @@ int main() {
             a_cmd.setZero();
             q_cmd = q_try;
             // 関節リミットで TCP がゴールに届かないとき、ゴールだけが先へ進むのを防ぐ
-            // (溜まると、戻りのキーを押してもしばらく動かない)
             {
               const Eigen::Vector3d tcp_now = ik.FramePos(q_cmd);
               const Eigen::Vector3d lag = goal - tcp_now;
@@ -842,13 +753,11 @@ int main() {
         break;
     }
 
-    // 重力補償: 基準の位置で姿勢を保つのに要るトルク (URDF の質量から) × 倍率。
-    // 指令位置で計算するので純粋なフィードフォワード (実測のノイズが乗らない)
+    // 重力補償: 指令位置で計算する (純粋なフィードフォワード。実測のノイズが乗らない)
     if (grav_scale > 0.0) grav_torq = grav_scale * ik.GravityTorque(q_cmd);
     else grav_torq.setZero();
 
-    // ff_torque は常に出す: RCM が自分で指令を作っている間 (STOP / READY / RUN で最初の
-    // run_command が通るまで) の FF トルク。RUN 中も出し続けるので、STOP へ戻った瞬間も途切れない
+    // ff_torque は常に出す (RCM が自分で指令を作っている間の FF トルク。RUN 中も途切れさせない)
     for (int i = 0; i < n; ++i) ff[i].torque = grav_torq[i];
     ZeroCopySendStructArray(node, kOutputFfTorque, ff);
 
@@ -862,8 +771,7 @@ int main() {
         cmds[i].ref_val_2 = torq[i] + grav_torq[i];
         cmds[i].kp_scale = kp_set[i];
         cmds[i].kv_scale = kd_set[i];
-        // 補間はこのノードが持つ: PURE_IMPEDANCE (FOCTIVE msg_bit 8) はモータ側のプロファイルを
-        // 通さず、pos を kp 項・vel (軌道の速度) を kd 項の基準にそのまま使う
+        // 補間はこのノードが持つ (PURE_IMPEDANCE はモータ側のプロファイルを通さない)
         cmds[i].velocity_limit = ax.velocity_limit;
         cmds[i].torque_limit = ax.torque_limit;
       }
@@ -872,7 +780,7 @@ int main() {
 
     if (status_dirty || status_count % kStatusDecim == 0) send_arm_status();
 
-    // GUI 用の TCP 状態 (毎5ステータス ≈ 67-100 Hz。幾何の正本はこのノード)
+    // GUI 用の TCP 状態 (motor_status 5 件ごと。幾何の正本はこのノード)
     if (state == State::RUN && mode == kModeRun && status_count % 5 == 0) {
       const Eigen::Vector3d tcp = ik.FramePos(q_cmd);
       std::vector<TcpState> ts(1);

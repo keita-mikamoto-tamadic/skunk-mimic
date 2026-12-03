@@ -1,15 +1,7 @@
 #!/usr/bin/env bash
 # PEAK-System PCAN-M.2 (CAN-FD) を SocketCAN として起動する。
-#
-# 前提: PEAK 用 SocketCAN ドライバ (pcan.ko, NETDEV_SUPPORT でビルド) が導入済み。
-#   未導入なら peak-linux-driver を `make -C driver NET=NETDEV_SUPPORT` でビルドし
-#   `sudo make -C driver install` 済みであること。
-#
-# チャンネル対応 (このマシン、/proc/pcan で確認):
-#   can0..can3  = PEAK PCAN-M.2 4ch (pcifd hw 0..3)
-#   can4        = Tegra 内蔵 CAN (c310000.mttcan)
-# 注: D-Sub コネクタのラベルと hw ch の対応は SUR ケーブルの配線次第なので、
-#     不明なら candump で実際に流れるチャンネルを確認すること。
+# チャンネル対応 (この機体) とビットタイミングの根拠は scripts/pcan_setup.md、
+# ドライバ (pcan.ko) の導入は docs/pcan_socketcan_driver.md。
 #
 # 使い方 (チャンネルは複数指定可。最後の引数でモード指定):
 #   bash scripts/pcan_setup.bash can2             # UP して待機。Ctrl-C / 終了で自動 DOWN (デフォルト)
@@ -17,15 +9,6 @@
 #   bash scripts/pcan_setup.bash can0 can1 keep   # UP したまま終了 (従来挙動。ロボット常用時)
 #   bash scripts/pcan_setup.bash can0 can1 down   # DOWN するだけ
 #   bash scripts/pcan_setup.bash all down         # PEAK 全ch を DOWN (テスト後の一括掃除)
-#
-# ビットタイミングは FOCTIVE ファーム (STM32G4 FDCAN @170MHz) に合わせている:
-#   名目 1Mbps: presc 5, tseg1 26, tseg2 7, sjw 7 → sample-point 0.794, SJW 0.21 bit
-#   データ 5Mbps: presc 1, tseg1 26, tseg2 7, sjw 7 → sample-point 0.794, SJW 0.21 bit
-# PEAK PCIe-FD は 80MHz クロック:
-#   名目: 80tq/bit → sample-point 0.8, sjw 16 (=0.2 bit)
-#   データ: 16tq/bit しか取れず 0.75 か 0.8125 の二択。カーネルは「要求値以下で最も近い」
-#   を選ぶので 0.8 指定だと 0.75 に落ちる → 0.82 を指定して 0.8125 を得る。dsjw 3 (≈0.19 bit)。
-# (旧設定 sample-point 0.65 は mttcan 時代の流用で、FOCTIVE と名目 SP が 0.14 ずれていた)
 
 set -euo pipefail
 
@@ -94,7 +77,7 @@ for IFACE in "${IFACES[@]}"; do
   # 2. インターフェースをダウン (未設定でも無視)
   sudo ip link set "$IFACE" down 2>/dev/null || true
 
-  # 3. CAN-FD 再設定 (1M/5M, sample-point 0.8 / 0.8125。根拠はヘッダコメント)
+  # 3. CAN-FD 再設定 (1M/5M, sample-point 0.8 / 0.8125。根拠は scripts/pcan_setup.md)
   sudo ip link set "$IFACE" type can \
     bitrate 1000000 sample-point 0.8 sjw 16 \
     dbitrate 5000000 dsample-point 0.82 dsjw 3 \

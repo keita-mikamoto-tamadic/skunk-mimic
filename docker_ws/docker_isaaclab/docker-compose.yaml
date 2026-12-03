@@ -1,19 +1,5 @@
 # Isaac Lab 3.0 runtime: the image built by ~/IsaacLab/docker/container.py plus dora (Dockerfile).
-# ~/ros_for_isaaclab/isaaclab_ws からの移植 (2026-11-01)。ROS 2 ブリッジ関連は未使用のため外した
-# (ros2_ws / xr_ws コンテナも持ってこない)。dora は skunk-mimic 連携 (sim_base/dora_bridge.py) 用に残す。
-#
-# Build the base on the IsaacLab side first, then this one:
-#   cd ~/IsaacLab && ./docker/container.py build base
-#   docker compose build
-#
-# Host Isaac Lab checkout defaults to ~/IsaacLab (override: ISAACLAB_DIR=/path docker compose ...)
-#
-# ロボットアセットの正本は skunk-mimic/robot_file/ (このリポジトリ):
-#   robot_file/<robot>/          … CSV (Fusion 質量プロパティ) など
-#   robot_file/<robot>/mesh/     … メッシュ (USD/USDZ)
-#   robot_file/scripts/          … 変換スクリプト (build_*_usd.py など。コンテナ内で
-#                                  /workspace/robot_file を参照するのでホスト側の置き場に依らない)
-# コンテナには /workspace/robot_file としてマウントされる。
+# ビルドと起動の手順、ISAACLAB_DIR での差し替え、robot_file の置き場は README.md。
 
 services:
   isaaclab:

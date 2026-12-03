@@ -1,27 +1,6 @@
 """auto_run: 操作する人も GUI も無い dataflow で、RCM を RUN まで進める。
 
-  auto_run ──state_command──▶ robot_control_manager
-           ◀── rcm_status ───┘
-
-robot_control_manager (RCM) の rcm_status を見て、SERVO_ON → READY → RUN を順に送る。
-待ち時間で進めず、RCM が実際にその状態になった (保持位置が決まった / 初期姿勢への移動が終わった) のを
-確かめてから次を送る。RUN に着いたら何もしない。その後フォルトなどで RCM が OFF / STOP に落ちても
-自動では入れ直さない (理由をログに出すだけ)。
-
-シミュレータ (isaac_sim) を相手にした dataflow 用。実機では人が操作パネル (foctive_robot_gui など) から
-進めること。dora の入力は 1 名前 1 ソースなので、state_command を出す操作パネルとは同時に配線できない。
-
-  dataflow yaml:
-    - id: auto_run
-      path: ../src/python/run_node.bash
-      args: auto_run/auto_run.py
-      inputs:
-        rcm_status: robot_control_manager/rcm_status
-      outputs:
-        - state_command
-
-環境変数:
-  AUTO_RUN_RETRY   同じコマンドを送り直す間隔 [s] (既定 1.0。RCM が受理しなかったとき用)
+rcm_status を見て SERVO_ON → READY → RUN を順に送る。RUN を抜けた後は入れ直さない。詳細は auto_run.md。
 """
 
 import os

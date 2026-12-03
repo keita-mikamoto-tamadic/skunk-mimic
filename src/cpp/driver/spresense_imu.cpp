@@ -10,10 +10,7 @@
 #include <iostream>
 #include <cmath>
 
-// 取り付け回転の数学は lib/imu_mount.hpp (header-only)。
-// 旧実装にあった Euler レベルの Z+90° ハードコード補正は廃止 ——
-// robot_config の device.imu.mount_rpy_deg + SetMountRotation で指定する
-// (取り付けがロボット座標系と一致なら既定の恒等のまま)。
+// 取り付け回転の数学は lib/imu_mount.hpp。値の扱いとシリアルの注意は spresense_imu.md
 
 SpresenseImu::SpresenseImu(const std::string& port, int baudrate)
     : port_(port),
@@ -69,10 +66,8 @@ bool SpresenseImu::Open(const std::string& device)
     options.c_cflag &= ~CSIZE;
     options.c_cflag |= CS8;
     options.c_cflag |= CREAD | CLOCAL;
-    // 注: Spresense は「シリアルを一度 close すると次の open で沈黙し、USB
-    // 抜き差し (電源断) でしか復帰しない」挙動をする (実機確認済み。DTR/RTS
-    // トグルでは復帰しない = HUPCL の問題ではない)。ノード再起動をまたいで
-    // fd を掴み続けるため、必ず keep_serial_open.bash を先に起動しておくこと。
+    // 注: Spresense は一度 close すると次の open で沈黙する。先に keep_serial_open.bash を
+    // 動かしておくこと (spresense_imu.md「シリアル」)
 
     // Raw入力
     options.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
@@ -248,18 +243,13 @@ bool SpresenseImu::ParsePacket(const uint8_t* packet, size_t len)
     std::memcpy(&ay, &packet[34], sizeof(float));
     std::memcpy(&az, &packet[38], sizeof(float));
 
-    // 角速度は firmware が deg/s で送ってくる (ref/spresense_multi_imu/sub_core/
-    // sub_core.ino:122-124 `(data.gx - bias) * 180 / PI`)。下流 (PID / EKF / viewer)
-    // は rad/s 前提なのでここで変換する。変換を忘れると角速度が 57.3 倍に見え、
-    // 補正済みの微小バイアス (~0.003 deg/s) が EKF で ~1 mm/s のドリフトに化ける
+    // 角速度は firmware が deg/s で送ってくるので rad/s に直す (下流は rad/s 前提)
     constexpr float kDegToRad = static_cast<float>(M_PI / 180.0);
     gx *= kDegToRad;
     gy *= kDegToRad;
     gz *= kDegToRad;
 
-    // 妥当性チェック。チェックサムは XOR 1 バイトなので化けたパケットが 1/256 で
-    // 通る。float が NaN/Inf/桁外れなら下流 (EKF 等) を永久に汚染するため、
-    // ここで捨てる (latest_data_ は前回値のまま = 1 パケット欠けと同じ扱い)
+    // 妥当性チェック: チェックサムを通り抜けた化けパケットを捨てる (latest_data_ は前回値のまま)
     {
         const float vals[] = {q0, q1, q2, q3, gx, gy, gz, ax, ay, az};
         bool ok = true;
@@ -279,9 +269,7 @@ bool SpresenseImu::ParsePacket(const uint8_t* packet, size_t len)
         }
     }
 
-    // 取り付け回転を accel / gyro / quaternion の全部に適用してから
-    // ImuData に格納する (全フィールドがロボット座標系に揃う。
-    // 旧実装は euler だけ補正して生ベクトルは IMU 座標系のままだった)。
+    // 取り付け回転を accel / gyro / quaternion の全部に適用してから ImuData に格納する
     imu_mount::Quat q_imu{static_cast<double>(q0), static_cast<double>(q1),
                           static_cast<double>(q2), static_cast<double>(q3)};
     std::array<double, 3> acc{static_cast<double>(ax), static_cast<double>(ay),

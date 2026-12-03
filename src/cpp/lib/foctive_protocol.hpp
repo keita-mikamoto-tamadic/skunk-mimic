@@ -117,7 +117,6 @@ namespace Foctive {
     out.size = 0;
 
     // float を Little Endian で末尾に追記 (memcpy で 4byte)
-    // lamda式 [キャプチャリスト] 参照でMake引数のoutを取り込む.参照を外すとコピーが作成される.
     auto push = [&out](float v) {
       std::memcpy(&out.data[out.size], &v, sizeof(float));
       out.size += sizeof(float);

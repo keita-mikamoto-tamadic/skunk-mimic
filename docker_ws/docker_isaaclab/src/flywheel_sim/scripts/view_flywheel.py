@@ -1,10 +1,6 @@
 """Spawn the flywheel robot standing on the floor in Isaac Sim and keep it running (sim_base.SimApp).
 
-The wheel is torque driven (no position gains), so the bridges' joint position targets do nothing and the robot
-falls over to its side: this is to check the model and its contacts. Balancing is the RL task Flywheel-Balance.
-
-    isaaclab -p /workspace/isaaclab_ws/src/flywheel_sim/scripts/view_flywheel.py --viz kit
-    isaaclab -p /workspace/isaaclab_ws/src/flywheel_sim/scripts/view_flywheel.py --engine newton_mjwarp --viz newton
+It falls over (the wheel is torque driven): this is to check the model and its contacts. Usage: flywheel_sim.md「スクリプト」.
 """
 
 from sim_base import SimApp

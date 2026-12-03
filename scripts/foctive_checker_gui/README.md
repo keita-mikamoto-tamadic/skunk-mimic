@@ -75,11 +75,11 @@ cd scripts && uv run foctive_checker_gui can0 can1     # 複数チャンネル�
 | GUI | `scripts/foctive_checker_gui/__main__.py`、`foctive_checker_gui.html` | 画面、指令の組み立て、モード切り替え時の OFF 挿入、設定の直列化。共通の GUI ライブラリ `src/python/lib/webgui` と `tools/gui` の uPlot を使う |
 | 実行ファイル | `src/cpp/tool/foctive_checker/` | 10 ms 周期の送受信、設定モード、キャプチャ、ノードの問い合わせ。DCM と同じ `FoctiveCanDriver` をリンクする (dora / arrow には依存しない) |
 
-プロトコルはどちらにも書き写していない: CAN のフレームは `FoctiveCanDriver` / `foctive_protocol.hpp`、パラメータの
+プロトコルはどちらにも書き写していない: CAN のフレームは `FoctiveCanDriver` / `foctive_protocol.hpp`、指令は `AxisRef`、パラメータの
 名前・番号・型は `src/data_format/axis_data.json` から生成された `axis_data_format.{hpp,py}` を使う。ファームの
 パラメータが増減したら `axis_data.json` を直して再生成するだけでよい。
 
-JSON のメッセージ一覧は `src/cpp/tool/foctive_checker/main.cpp` の先頭。実行ファイルの場所は環境変数
+JSON のメッセージ一覧は `src/cpp/tool/foctive_checker/foctive_checker.md`。実行ファイルの場所は環境変数
 `FOCTIVE_CHECKER_BIN` で差し替えられる。
 
 ## 確認できている範囲

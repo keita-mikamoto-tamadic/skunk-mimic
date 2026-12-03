@@ -1,47 +1,7 @@
 """rsarm_policy — 学習した方策を RSARM で実行する (dora ノード)。
 
-    DCM / isaac_sim ──motor_status──▶ 本ノード ──policy_command──▶ rsarm_controller
-    rsarm_controller ──tcp_state──▶ 本ノード
-    robot_control_manager ──motor_commands──▶ 本ノード (モータへ出ている関節指令角。観測の一部)
-    realsense_box / isaac_sim ──box_pose──▶ 本ノード
-    realsense_camera ──image──▶ 本ノード (画像で学習した方策のとき、箱の位置の代わりに使う)
-    本ノード ⇄ lerobot_ws/policy_server.py (ソケット。LeRobot は別の Python 環境なので方策はそちらで動く)
-
-方策の周期 (20 ms の tick) ごとに、デモと同じ観測を組み立てて、方策が出した「1 周期後の TCP ゴール」を
-policy_command (TcpCommand) で送る。周期の間の補間・作業空間のクランプ・IK は rsarm_controller が行う
-(RUN の run mode でのみ効く。XR の tcp_command の次に優先)。
-
-どのタスクの方策かは、繋いだ方策サーバーが言う。観測の作り方、行動の成分と policy_command への対応は、
-そのタスクの定義 (src/python/lib/il/tasks/) から引く。このノードはタスク固有の値を持たない。
-方策が出さない成分 (push なら z) はタスクの既定値 (デモの作業高さ) を送る。
-
-方策の推論は 1 回 30 ms 前後かかり 1 周期を超えるので、別スレッド (client.py) で問い合わせる。方策は 1 回で
-先の何ステップぶんもの行動を返す。tick j の観測から求めた計画の i 番目は tick j + i に送るものなので、応答が
-届いた時点の tick に当たる所から使い、遅れたぶん (2 ステップ前後) の先頭は捨てる。問い合わせは execute
-ステップごと。
-
-操作は本ノードのページ (http://<host>:8798/) の 開始 / 停止。先に foctive_robot_gui で RUN (run mode) にし、
-lerobot_ws で `uv run policy_server.py outputs/<名前>` を起動しておく。開始でサーバーに繋ぎ、停止で切る
-(サーバーは同時に 1 つしか相手にしないので、止めている間はシムの il_play.py が同じサーバーを使える)。
-次のときは自分で止まる (アームはその場で止まる): rsarm_controller が RUN (run mode) でなくなった、
-方策が読む入力が途絶えた、方策サーバーが切れた・応答が計画の残りより遅れた。
-
-どの入力が要るかは、方策が読む観測の項 (サーバーが言う) から決まる:
-- 箱の項を読む方策: box_pose。見失ったまま RSARM_POLICY_BOX_TIMEOUT 秒たつと止まる。一時的に見失っている間は、
-  デモの記録と同じく最後に検出できた位置を使う。
-- 画像で学習した方策 (convert_demos.py --image): 箱の位置は使わず (検出できていなくてよい)、カメラ画像を
-  デモの記録と同じ手順で縮小して、観測と一緒にサーバーへ送る。画像が 0.3 秒途絶えたら止まる。
-- 関節の指令角 (arm_target) を読む方策: motor_commands。届いていなければ始めない。
-
-環境変数:
-  RSARM_POLICY_SERVER       方策サーバー HOST[:PORT] (既定 127.0.0.1:8797)
-  RSARM_POLICY_PORT         操作ページのポート (既定 8798)
-  FOCTIVE_ROBOT_GUI_PORT    ページの緊急サーボ OFF (Esc / ボタン) の送り先 = foctive_robot_gui のポート (既定 8790)
-  RSARM_POLICY_EXECUTE      計画を作り直す間隔 [ステップ] (既定 0 = 方策の n_action_steps。il_play.py の --execute)
-  RSARM_POLICY_Z            送る TCP ゴールの z [m] (既定 = タスクの作業高さ。push は -0.265 = rsarm_controller の
-                            RSARM_Z_MIN)。方策が z を出すタスクでは使わない
-  RSARM_POLICY_BOX_TIMEOUT  箱を見失ったまま動き続けてよい時間 [s] (既定 2.0。デモでは最長 1.1 s)
-  ROBOT_CONFIG              robot_config JSON (必須)。軸の並びがデモと同じかの確認に使う
+20 ms の tick ごとにデモと同じ観測を組み立て、方策サーバー (lerobot_ws/policy_server.py) が出した TCP ゴールを
+policy_command で rsarm_controller へ送る。動作・止まる条件・環境変数は rsarm_policy.md。
 """
 
 import json

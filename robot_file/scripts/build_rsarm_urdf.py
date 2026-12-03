@@ -1,9 +1,7 @@
 """Build the RSARM kinematic URDF (robot_file/rsarm_v0/rsarm.urdf) for Pinocchio / Pink IK, from the same CSVs as
 build_rsarm_usd.py (so the two cannot disagree). Run once after parts change.
 
-Links A000..A400 with their mass properties and no geometry, the four revolute joints (the USD has no limits; the
-URDF gets +-2 pi, as a revolute joint must have one and Pinocchio keeps it one coordinate), and a frame ``tcp`` fixed
-on A400 at the tip sphere's center (tcp.csv).
+Design notes (links, joint limits, the tcp frame): README.md, "Isaac Lab 用の USD / URDF".
 
     python build_rsarm_urdf.py [--dir /workspace/robot_file/rsarm_v0]
 """

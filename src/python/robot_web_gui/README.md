@@ -42,6 +42,36 @@ ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
 - RCM は `rcm_status` (RcmStatus: READY の進捗、コマンドを受理しなかった理由、停止理由) も
   出している。この GUI はまだ購読しておらず、上の時間判定と再送で代用している。
 
+## Dora I/O と HTTP
+
+```
+ブラウザ (PC) ──POST /cmd──▶ robot_web_gui (robot) ──state_command──▶ RCM
+                                   ▲───────────── state_status ──────┘
+```
+
+| 入力 | 型 | 内容 |
+|------|----|------|
+| `state_status` | `uint8` 1 個 (`State`) | RCM の現在の状態 |
+| `imu_data` | `ImuData` | 角度・角速度の数値表示用。最新値を持つだけ |
+| `tick` | タイマー (dataflow YAML の配線では 50 ms) | コマンドの送信と RUN の再送 |
+
+| 出力 | 型 | 出すとき |
+|------|----|----------|
+| `state_command` | `uint8` 1 個 (`StateCommand`) | ボタンが押されたとき (RUN は受理されるまで毎 tick) |
+
+| HTTP | 内容 |
+|------|------|
+| `GET /status` | 状態、READY の進捗、RUN の再送中か、リンクの生死、IMU、直前のコマンドとエラー。ページが 200 ms ごとに取る |
+| `POST /cmd` | `{"cmd": "servo_on" \| "servo_off" \| "stop" \| "ready" \| "run" \| "reset"}`。受け付けない操作は 409 と理由を返す |
+
+## 実装上の決めごと
+
+- **状態は、自分が送ったコマンドから推測しない。** 受信した `state_status` だけで表示する。
+  `state_status` が 0.5 秒来なければ、リンク切れとして表示する。
+- **送信はメインスレッドだけで行う。** HTTP のスレッドはコマンドをキューに積み、`tick` で取り出して送る。
+- **イベントループは時間切れ付きで回す** (`node.next(timeout=0.5)`)。`for event in node` (無期限の待ち) だと、
+  daemon が先に落ちるなどしてイベントが二度と来なくなったときに Python へ制御が戻らず、Ctrl-C が効かない。
+
 ## 環境変数
 
 - `ROBOT_WEB_GUI_PORT` HTTP ポート (既定 8766)

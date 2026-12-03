@@ -8,8 +8,7 @@ ENGINES = ("physx", "newton_mjwarp")
 def physics_cfg(engine: str, dt: float, impratio: float = 1.0, max_solver_dt: float | None = None):
     """Physics cfg for ``engine`` ("physx" or "newton_mjwarp"); None = Isaac Lab's PhysxCfg default.
 
-    Newton: ``max_solver_dt`` splits each ``dt`` step into substeps of at most that length (for assets tuned at a
-    finer step, e.g. MuJoCo equalities that soften below 2 solver steps), so the sim loop still runs once per ``dt``.
+    Newton: ``max_solver_dt`` splits each ``dt`` step into substeps of at most that length (sim_base.md「physics_cfg」).
     """
     if engine != "newton_mjwarp":
         return None

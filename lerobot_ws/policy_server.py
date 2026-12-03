@@ -2,16 +2,10 @@
 simulated push task, and the dora node rsarm_policy, to run it on the real robot.
 
     cd lerobot_ws
-    uv run policy_server.py outputs/run_20261123_181150_dp                    # the last checkpoint
-    uv run policy_server.py outputs/run_20261123_181150_dp/checkpoints/010000
-    # then, in the Isaac Lab container:
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127.0.0.1 --starts area
-    # or, on the real robot: dora_dataflow/dataflow_rsarm_policy.yaml (src/python/rsarm_policy)
+    uv run policy_server.py outputs/<name>[/checkpoints/<step>]
 
-The wire format is src/python/lib/il/protocol.py. On connect the server says what the policy is (policy.py
-Policy.info: its task, what it reads and puts out), so the client needs no knowledge of the policy. One client at a
-time; it stays up for the next one until Ctrl-C. Listens on 127.0.0.1 only unless ``--host`` says otherwise (the
-container shares the host's network).
+The wire format is src/python/lib/il/protocol.py. One client at a time; 127.0.0.1 only unless ``--host`` says
+otherwise. How it is used: README.md, "手順" and "別プロセスで動かす仕組み".
 """
 
 import argparse

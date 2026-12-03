@@ -1,30 +1,8 @@
 """flywheel ホイール軸 SysID 励起+記録ノード (FOCTIVE, RCM バイパス)。
 
-dataflow_flywheel_sysid.yaml の dynamic ノード。振子ボディをクランプ固定した状態で、
-docker_ws/docker_isaaclab/src/flywheel_sim/scripts/sysid_excite.py と同一の位置励起
-(±step + 対数チャープ、振幅 1/f で速度上限 --speed) を POSITION_PD (インピーダンス) で
-再生し、motor_status イベント(= DCM 1ms tick)ごとに「記録→指令送信」して
-シム側 sysid_record.py 互換の CSV (t,q1,dq1,cmd1 @1kHz) を書き出す。
-
-起動 (dataflow 起動後、別ターミナル):
-    cd src/python && ROBOT_CONFIG=robot_config/fly_wheel.json \\
-        uv run flywheel_sysid/flywheel_sysid.py [--step 0.05 --amplitude 0.1 --f1 10]
-
---mode torque で τ_FF のみの励起 (kp_scale=kv_scale=0): PD 項が消えるので firmware の
-台形プロファイル (accel_limit) をバイパスした裸のトルク応答が取れる。cmd1 列は τ [N·m]。
-注意: firmware の摩擦補償 FF (fcalib) が設定されていると τ_FF に上乗せされる — 未設定で使う。
-
-出力 (既定 sysid/flywheel/data/。フィットは sysid/flywheel/scripts/sysid_fit.py):
-    record_<stamp>.csv       t,q1,dq1,cmd1 (1kHz, %.7g — sysid_record.py と同形式)
-    excite_<stamp>.csv       t,q_cmd (--rate Hz, sysid_excite.py と同形式。シム側リプレイ用)
-    record_<stamp>.meta.json 引数・ゲイン読み戻し・git rev など
-中断 (Ctrl-C / dora stop / ガード発火) 時は OFF 送信後に record_<stamp>_aborted.csv を保存。
-
-ゲイン: firmware には書き込まない。起動時に imp_kp/imp_kd を pread し、励起設計の前提
-(--kp/--kd、シム PD と同値) と不一致なら中止する。設定自体は foctive_checker_gui
-(cd scripts && uv run foctive_checker_gui can0, :8780) で事前に行うこと。指令側は kp_scale=kv_scale=1.0。
-transport が "dummy" の場合 (ハード無し確認) は --skip-settings を付けること
-(DummyDriver は settings 未実装)。dummy では位置/速度の窓ガードも自動で無効になる。
+dataflow_flywheel_sysid.yaml の dynamic ノード。振子ボディをクランプ固定した状態で励起を再生し、
+motor_status ごとに「記録 → 指令送信」して sysid_record.py 互換の CSV を書く。firmware のゲインは書き込まない。
+起動・出力ファイル・モード・ガードは flywheel_sysid.md。
 """
 
 from dora import Node
@@ -73,7 +51,7 @@ PRE_ROLL_TICKS = 500      # 記録前に pos=0 を送って係合確認する時
 MIN_FW_VEL_LIMIT = 16.0   # firmware velocity_limit がこれ未満ならチャープが歪むので中止
 VEL_ABORT = 20.0          # [rad/s] ガード (チャープ速度上限 15 + 余裕)
 POS_ABORT = 1.0           # [rad] ガード (指令は ±0.5 以内)
-SILENT_ABORT = 50         # silent_ticks (= 50 ms 無応答) で中止
+SILENT_ABORT = 50         # silent_ticks (DCM が載せる無応答の累積回数) がこれを超えたら中止
 
 
 class AbortRun(Exception):
@@ -100,12 +78,8 @@ def build_excitation(args):
 
 
 def build_torque_excitation(args):
-    """torque モード: τ_FF 励起 [N·m] (--rate Hz グリッド)。
-
-    短パルス (±tau_step, 0.15 s — 長いと車輪が吹ける) + 一定振幅チャープ。
-    位置モードと違い振幅の 1/f 整形はしない (トルク→速度応答が 1/ω で勝手に落ちる)。
-    低周波側は速度が乗りやすいので f0 の既定を 2 Hz に上げてある。VEL_ABORT ガードが保険。
-    """
+    """torque モード: τ_FF 励起 [N·m] (--rate Hz グリッド)。短パルス (±tau_step, 0.15 s) + 一定振幅チャープ
+    (振幅の 1/f 整形はしない。理由は flywheel_sysid.md「励起」)。"""
     def hold(value, seconds):
         return np.full(round(seconds * args.rate), value)
 
@@ -189,9 +163,8 @@ def do_settings(node, device_id, args):
         print(f"[flywheel_sysid] {name} = {readbacks[name]:g}")
 
     if args.mode == "position":
-        # 2) ゲインが励起設計の前提 (シム PD) と一致しているか確認。不一致なら止める。
-        #    設定はユーザーが foctive_checker_gui (scripts/foctive_checker_gui) で行う
-        #    (imp_kp/imp_kd の pwrite + 必要なら EEPROM 保存)。
+        # 2) ゲインが励起設計の前提 (シム PD) と一致しているか確認。不一致なら止める
+        #    (設定は foctive_checker_gui で事前に行う)
         for name, expected in (("imp_kp", args.kp), ("imp_kd", args.kd)):
             if not math.isclose(readbacks[name], expected, rel_tol=1e-3):
                 raise AbortRun(
@@ -358,7 +331,7 @@ def main():
                     raise AbortRun(f"モータ無応答 (silent_ticks={act.silent_ticks})")
                 break
 
-        # --- SETTINGS: ゲイン書き込み・読み戻し・setpos 0 (サーボ OFF 前提) ---
+        # --- SETTINGS: ゲインの確認 (読み出しだけ)・setpos 0 (サーボ OFF 前提) ---
         if args.skip_settings:
             print("[flywheel_sysid] --skip-settings: ゲイン書き込みをスキップ")
         else:

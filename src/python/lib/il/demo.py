@@ -1,26 +1,6 @@
 """デモのファイルの形式と、方策の周期のサンプルへの変換。書く側 (収録) と読む側 (変換・評価・シム) の両方がここを使う。
 
-1 デモ = 2 ファイル。どちらも収録ノード (src/python/rsarm_web_input) が書く。タスクは知らない (ロボットの生の信号)。
-
-    demo_NNN.npz        motor_status ごと (500 Hz) に 1 サンプル
-        t            (N,)     記録開始からの時刻 [s]
-        joint_pos    (N, 4)   実測の関節角 [rad]
-        joint_vel    (N, 4)   実測の関節速度 [rad/s]
-        joint_cmd    (N, 4)   モータが保持している関節指令角 [rad] (古いデモには無い)
-        tcp          (N, 3)   指令角から求めた TCP 位置 [m]
-        goal         (N, 3)   コントローラの TCP ゴール [m]
-        drive        (N, 3)   キー操作の入力 -1..1
-        box          (N, 4)   箱の x, y, z, yaw (検出できていない間は最後の値。一度も検出できていなければ nan)
-        box_valid    (N,)     1 = その時点で検出できている
-        joint_names  (4,)     関節の並び
-    demo_NNN_image.npz  記録中に届いたカメラ画像 (縮小して JPEG)
-        t            (M,)     各画像の時刻 [s] (demo_NNN.npz の t と同じ原点)
-        jpeg         (B,)     全画像の JPEG バイト列を連結したもの
-        offset       (M + 1,) i 枚目 = jpeg[offset[i]:offset[i + 1]]
-        width, height, quality, truncated (1 = 上限に達して途中で画像の保存を打ち切った)
-        fx, fy, cx, cy, distortion   保存した大きさに換算した内部パラメータ (分かっているときだけ)
-
-デモの参照 (demos.json の "demo") は rsarm_sim のフォルダからの相対パス (data/demos/run_X/demo_NNN.npz)。
+1 デモ = demo_NNN.npz (500 Hz の信号) + demo_NNN_image.npz (カメラ画像)。キーの一覧は il.md「デモのファイル」。
 """
 
 from __future__ import annotations
@@ -138,16 +118,7 @@ def reference(path, base=None) -> str:
 
 
 def load_demo(task, path, horizon: int = 0) -> dict:
-    """1 デモを task の周期のサンプルにしたもの (押している区間だけ)。
-
-        obs     (N, obs_dim)       観測 (task.observe)
-        action  (N, A)             各ステップでコントローラが持っていた行動 (方策が出すのは次のステップのぶん)
-        chunk   (N, horizon, A)    行動のこの先 horizon ステップの動き: chunk[k - 1] = action(t + k) - action(t)
-        goal    (N, 3)、box (N, 4)
-        tail    (N,) bool          行動が最後に動いた後のステップ (押し終わり)
-        t       (N,)               各サンプルの記録内の時刻 [s] (画像のファイルと同じ時計)
-        steps                      観測の元にした信号 (task.observe に渡したもの)
-        path
+    """1 デモを task の周期のサンプルにしたもの (押している区間だけ)。返す dict のキーは il.md「方策の周期のサンプルにする」。
 
     joint_cmd の無いデモ (追加前に記録したもの) は、それを使う観測の項が nan になる。
     """

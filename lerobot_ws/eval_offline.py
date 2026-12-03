@@ -1,18 +1,9 @@
 """How well a trained LeRobot policy predicts the held-out demos' goals.
 
     cd lerobot_ws
-    uv run eval_offline.py outputs/run_20261123_181150_dp40
-    uv run eval_offline.py outputs/run_20261123_181150_dp40/checkpoints/005000
+    uv run eval_offline.py outputs/<name>[/checkpoints/<step>]
 
-Arguments: a lerobot-train output folder (its last checkpoint) or one checkpoint; the EMA weights if it has them.
-
-Scored on the demos of the policy's dataset it was not trained on (demos.json; convert_demos.py --val-every), by
-the distance between the predicted and the demo's tcp goal [mm], at the next step and 20 steps (0.4 s) ahead.
-Printed for all the steps and without the steps where the operator pauses mid-push.
-
-A diffusion policy draws one of the futures it finds plausible, so two numbers: the mean error of a draw, and of
-the closest of ``--samples`` draws. The closest draw shows whether the demo's own future is among the ones the
-policy considers.
+What is scored and how to read the two numbers: README.md, "取り置いたデモでの誤差".
 """
 
 import argparse

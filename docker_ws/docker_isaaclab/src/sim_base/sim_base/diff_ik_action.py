@@ -10,15 +10,9 @@ from isaaclab.envs.mdp.actions.task_space_actions import DifferentialInverseKine
 
 
 class InterpolatedDifferentialIKAction(DifferentialInverseKinematicsAction):
-    """:class:`DifferentialInverseKinematicsAction` (one damped-least-squares step per physics step) for a position
-    command, with the goal kept between policy steps and interpolated over each step's physics steps. The physics
-    counterpart of :class:`~sim_base.newton_ik_action.InterpolatedNewtonIKAction` for PhysX, where Newton IK is not
-    available.
-
-    Goal: each policy step moves the tcp goal by ``scale * clip(action, -1, 1)`` [m] from where the previous step's
-    goal was (root frame), kept within ``max_goal_lead`` [m] of the measured tcp: re-basing on the measured tcp (the
-    relative mode) leaves the drives no error to hold against gravity. Interpolation: each physics step sets the next
-    point of the line as the controller's absolute command (``use_relative_mode=False``), then the base solves.
+    """:class:`DifferentialInverseKinematicsAction` for a position command, with the goal kept between policy steps
+    and interpolated over each step's physics steps: the PhysX counterpart of InterpolatedNewtonIKAction.
+    Details: sim_base.md「InterpolatedDifferentialIKAction」.
     """
 
     def __init__(self, cfg, env):

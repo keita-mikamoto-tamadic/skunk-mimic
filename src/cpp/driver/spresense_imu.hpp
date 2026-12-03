@@ -27,10 +27,8 @@ public:
     // -- ImuSensor interface --
     ImuData GetLatestData() override;
 
-    // IMU 取り付け回転を設定 (robot_config の device.imu.mount_rpy_deg)。
-    // v_robot = Rz(yaw)·Ry(pitch)·Rx(roll) · v_imu。既定は恒等 (取り付け一致)。
-    // accel / gyro / quaternion の全部に適用され、euler は回転後 quat から計算。
-    // Open() 前に呼ぶこと (読み取りスレッドと排他していないため)。
+    // IMU 取り付け回転を設定 (robot_config の device.imu.mount_rpy_deg)。accel / gyro / quaternion の
+    // 全部に掛かる。Open() の前に呼ぶこと (読み取りスレッドと排他していない)
     void SetMountRotation(double roll_deg, double pitch_deg, double yaw_deg);
 
 private:

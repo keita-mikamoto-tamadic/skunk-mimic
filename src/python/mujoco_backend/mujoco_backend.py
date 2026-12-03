@@ -2,6 +2,7 @@
 
 Receives motor_commands (AxisRef[]), runs physics step,
 outputs motor_status (AxisAct[]) + imu_data (ImuData).
+使い方・環境変数・動作は mujoco_backend.md。
 """
 
 import os
@@ -26,9 +27,7 @@ MODEL_PATH = os.path.join(
 )
 
 # ---------------------------------------------------------------------------
-# Binary formats: src/data_format/*.json を正本に自動生成した lib から取る。
-# (以前はここにハードコードしていて AxisRef 56B / AxisAct 32B のまま取り残され、
-#  実際の 72B / 48B とズレていた。二度と起こさないため生成物を参照する。)
+# Binary formats: src/data_format/*.json から自動生成した lib を使う (ここに形式を手書きしない)
 # ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.join(SCRIPT_DIR, ".."))
 from lib.axis_data_format import (  # noqa: E402
@@ -49,8 +48,6 @@ MOTOR_SET_POSITION = 5
 
 # ---------------------------------------------------------------------------
 # Axis mapping: actuator 名 = robot_config の軸名。joint は actuator の transmission から引く
-# (mimic_v2.xml は joint 名が upper_link_R_joint 等、生成物 mimic_v2_5.xml は joint 名 = 軸名。
-#  どちらでも actuator→joint で辿れるので joint 名をここに持たない)
 # ---------------------------------------------------------------------------
 AXIS_ACTUATOR_NAMES = [
     "hip_pitch_r",
@@ -122,11 +119,8 @@ class MuJoCoSim:
 
     def launch_viewer(self):
         self.viewer = mujoco.viewer.launch_passive(self.model, self.data)
-        # カメラはロボット (base_link) 追従。cam.type=TRACKING にすると viewer の UI がキー操作の
-        # たびに自分のカメラ選択 (Free) を書き戻して追従が外れるので、そうではなく free カメラのまま
-        # 毎フレーム lookat を body 位置に置く (sync_viewer)。UI が何をしても追従は続き、マウスの
-        # 回転/ズームはそのまま効く (右ドラッグの注視点移動だけは毎フレーム上書きされる)。
-        # MUJOCO_TRACK=0 で追従なし、MUJOCO_TRACK_BODY で対象変更。
+        # カメラはロボット (base_link) 追従。free カメラのまま毎フレーム lookat を body 位置に置く
+        # (TRACKING にしない理由は mujoco_backend.md)。MUJOCO_TRACK=0 で追従なし、MUJOCO_TRACK_BODY で対象変更
         track_body = os.environ.get("MUJOCO_TRACK_BODY", "base_link")
         bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, track_body)
         self._track_bid = bid if (os.environ.get("MUJOCO_TRACK", "1") == "1" and bid >= 0) else -1

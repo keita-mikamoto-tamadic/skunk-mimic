@@ -1,6 +1,6 @@
 # docker_isaaclab — Isaac Lab 3.0 コンテナ
 
-`~/ros_for_isaaclab/isaaclab_ws` からの移植 (2026-11-01)。**ROS 2 関連は外してある**
+`~/ros_for_isaaclab/isaaclab_ws` からの移植 (2026-11-01)。**ROS 2 関連は、使っていないので外してある**
 (ros2_ws / xr_ws コンテナは移植せず、compose の ROS ブリッジ環境変数も削除。
 必要になったら ros_for_isaaclab 側の構成を参照して足す)。
 dora (skunk-mimic 連携、`sim_base/dora_bridge.py` 用) はイメージに残している。
@@ -67,9 +67,9 @@ isaaclab play --rl_library rsl_rl --task Flywheel-Balance \
 `scripts/reinforcement_learning/train.py --rl_library rsl_rl` に統合済み —
 `isaaclab train` / `isaaclab play` サブコマンドを使うのが確実。
 
-アクチュエータ定数 (トルク上限 0.38 N·m、armature、摩擦) は実機 SysID の同定値
+アクチュエータ定数 (トルク上限、armature、摩擦) は実機 SysID の同定値
 (`robot_file/fly_wheel/fit_result.json`、skunk-mimic 側 `sysid/flywheel/`) を
-`flywheel_sim/robots.py` に反映してある。
+`flywheel_sim/robots.py` に反映してある。値の根拠は `src/flywheel_sim/flywheel_sim.md`。
 
 ## src/ (自作タスク)
 
@@ -78,11 +78,23 @@ isaaclab play --rl_library rsl_rl --task Flywheel-Balance \
 `robot_file/scripts/` に移動した** (ロボットファイルと一緒に正本管理するため)。
 view_* / check_* / sysid_* はシミュレーション側の道具なので各パッケージに残している。
 
+パッケージごとの説明 (タスクの一覧と設計の理由、スクリプトの使い方) は、それぞれの文書にある。
+
+| パッケージ | 文書 | 中身 |
+|------------|------|------|
+| `sim_base` | `src/sim_base/sim_base.md` | 共通部品: `SimApp`、ROS 2 / dora のブリッジ、RL タスクのアクション、USD の組み立て |
+| `fanuc_sim` | `src/fanuc_sim/fanuc_sim.md` | CRX-5iA + 2F-85: ROS 2 ブリッジ、lift / place タスク |
+| `flywheel_sim` | `src/flywheel_sim/flywheel_sim.md` | flywheel: balance タスク、SysID の加振と記録 |
+| `rsarm_sim` | `src/rsarm_sim/rsarm_sim.md` | RSARM: 表示と dora ブリッジ、push / il_push タスク、`il_play.py` |
+
 ## dora ブリッジ
 
 `../../src/data_format` (AxisRef / AxisAct の正本 JSON) が `/workspace/skunk_data_format` に
 読み取り専用でマウントされる。dora は skunk-mimic の採用コミット (docs/dora-upgrade.md) と
-同一のものをイメージ内でソースビルドしている — バージョンが揃わないと register できない。
+同一のものをイメージ内でソースビルドしている — バージョンが揃わないと register できない
+(dataflow のノードと daemon がすべて同じコミットでないと、メッセージのシリアライズが合わない)。
+このコミットは PyPI に無いので、CLI と Python のノード API の両方をソースから作っている。
+ブリッジの入出力と使い方は `src/sim_base/sim_base.md` の「dora」。
 
 ## 学習パイプラインの共有定義 (lib.il)
 

@@ -16,8 +16,7 @@ from .ros_bridge import RosBridge
 class SimApp:
     """One robot in Isaac Sim, joint position targets in and joint states out through a :class:`Bridge`.
 
-    Subclass and override the hooks; then ``MyApp().run()``. Common options: ``--engine --dt --render_hz
-    --no_realtime --bridge {none,ros,dora}`` (+ the bridges' and Isaac Lab's launcher options).
+    Subclass and override the hooks; then ``MyApp().run()``. Common options: sim_base.md「SimApp と Bridge」.
     """
 
     description = "Isaac Lab robot sim."

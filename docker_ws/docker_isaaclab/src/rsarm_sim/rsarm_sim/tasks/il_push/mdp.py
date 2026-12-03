@@ -1,8 +1,6 @@
 """MDP of the imitation-learning push task: the push task's scene and action (tasks/push) seen through the
-observation of the real robot's demos (the push task of the repo's shared definitions, src/python/lib/il/tasks/
-push.py), so that a policy cloned from real demos runs here unchanged.
-
-No goal in the observation: every demo ends at the same place (GOAL_XY), which the success term checks.
+observation of the real robot's demos (src/python/lib/il/tasks/push.py), so that a policy cloned from real demos
+runs here unchanged. No goal in the observation (rsarm_sim.md「il_push」).
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """方策サーバー (lerobot_ws/policy_server.py) への問い合わせを、別スレッドで行う。
 
-推論は 1 回 30 ms 前後かかり、方策の 1 周期 (20 ms) を超える。dora のイベントループを止めないよう、接続・
-問い合わせ・切断はこのスレッドに頼み、結果は info / take() / error で見る。通信形式は lib/il/protocol.py。
+推論は方策の 1 周期を超えるので、dora のイベントループを止めないためのもの (rsarm_policy.md「推論の遅れの扱い」)。
+通信形式は lib/il/protocol.py。
 """
 
 import queue

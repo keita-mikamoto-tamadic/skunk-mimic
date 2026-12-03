@@ -1,30 +1,11 @@
 #!/usr/bin/env python3
 """DualSense (PS5) の入力を端末に表示するモニタ。dora ノードではない。
 
-Linux の joystick API (/dev/input/js*) を直接読む。hid-playstation ドライバが
-無いカーネル (JetPack 7 / L4T r39.2 の RT カーネルは CONFIG_HID_PLAYSTATION 未設定)
-でも、hid-generic + joydev が js0 を生やすのでこれで読める。
-
-  * stdlib のみ (uv 不要、`python3 dualsense_monitor.py` で動く)
-  * /dev/input/js0 は crw-rw-r-- なので一般ユーザーで読める (udev ルール不要)
-  * 抜き差しに追従する (切断したら再オープンを待つ)
-
-用途は 2 つ:
-  1. コントローラが生きているか / どのボタンが効くかの確認
-  2. 未確定の割り当て (BTN 10/11/13/14 等) を実測で埋める ← 下部のイベントログ
-
-使い方:
   python3 scripts/dualsense_monitor/dualsense_monitor.py [デバイス]
   DUALSENSE_DEV=/dev/input/js1 python3 scripts/dualsense_monitor/dualsense_monitor.py
 
-割り当ての根拠は README.md (hid-generic での実測 2026-08-18)。
-
-ボタン/軸の番号は掴んでいる HID ドライバで変わる (ロボットの hid-generic: □0 ×1 ○2 △3 …
-L3 10、右スティック axis 2/5、L2/R2 axis 3/4 / PC の hid_playstation: ×0 ○1 △2 □3 … L3 11、
-右スティック axis 3/4、L2/R2 axis 2/5)。番号はハードコードせず、接続のたびに
-src/python/lib/dualsense_map (stdlib のみ) が sysfs のドライバ名 + JSIOCGBTNMAP/AXMAP から
-{物理名 → 番号} を解決する。画面の 1 行目に driver/scheme が出る。
-どのドライバかは `readlink /sys/class/input/js0/device/device/driver` でも分かる。
+stdlib のみ。joystick API (/dev/input/js*) を読み、ボタン / 軸の番号は接続のたびに
+src/python/lib/dualsense_map が解決する。前提と割り当ての根拠は README.md。
 """
 
 import os

@@ -1,18 +1,5 @@
-# RealSense のキャリブ / 確認 — カメラ画像を Rerun で見ながら行う。ロボットは動かさない (DCM 無し)。
-#
-#   realsense_camera ──image──▶ realsense_calib ──debug_image──▶ rerun_viewer
-#                               (dynamic: 端末)  └─box_pose ───▶ rerun_viewer
-#
-# 手順:
-#   dora up
-#   dora start dora_dataflow/dataflow_realsense_calib.yaml
-#   # 別の端末で (これが繋がるまで dataflow は開始待ちになる):
-#   cd src/python && .venv/bin/python realsense_box/calibrate_node.py            # キャリブ → 確認
-#   cd src/python && .venv/bin/python realsense_box/calibrate_node.py --check    # 保存済みの値で確認だけ
-#
-# Rerun のビューアはこのマシンの画面に開く。画面の無いマシンでは rerun_viewer の env に
-# RERUN_MODE: serve を足し、ログに出る URL をブラウザで開く。
-# カメラを使う他の dataflow (dataflow_rsarm*.yaml) とは同時に動かせない。
+# RealSense のキャリブと確認 (画像を Rerun で見ながら行う。ロボットは動かさない)。
+# 手順は dataflow_realsense_calib.md。カメラを使う他の dataflow (dataflow_rsarm*.yaml) とは同時に動かせない
 
 nodes:
   - id: realsense_camera

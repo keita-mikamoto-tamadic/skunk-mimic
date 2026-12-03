@@ -1,31 +1,7 @@
 """realsense_box — カメラ画像 + AprilCube で箱の位置を推定して `box_pose` を送る dora ノード。
 
-    realsense_camera ──image──▶ realsense_box ──box_pose (BoxPose)──▶ rsarm_web_input (記録) / 任意の購読者
-
-isaac_sim ブリッジが出す真値 box_pose と同じ構造体・同じ入力名・同じ座標系 (ロボット基底) なので、
-dora 側はシムか実機かを知らずに済む。カメラは開かない (realsense_camera の image を受けるだけ。
-内部パラメータも画像の metadata から取る)。画像が来ない・ライブラリ未導入・未キャリブ・
-検出ロストの間も止まらず valid=0 を送り続ける (dataflow を道連れにしない)。
-valid=0 の間の x / y / z / yaw は最後に検出できた値のまま (timestamp もその検出時刻)。
-一度も検出できていない間だけ 0 を送る。使ってよい値かどうかは必ず valid で判断する。
-
-推定は cube_pose.py: aprilcube でタグ隅点を検出し、「キューブは机の上に平らにある」拘束のもと
-机上の (x, y, yaw) を解く (単眼 PnP の奥行き誤差を避ける)。カメラ → ロボット基底の変換は
-calibrate.py が求めた外部パラメータ。yaw は机上での立方体の向き (mod π/2)。
-
-入力:
-  image   realsense_camera/image (queue_size: 1 — 最新の 1 枚だけ処理する)
-  tick    box_pose を送る周期 (画像の無い間も valid=0 を出すため、画像とは別に持つ)
-
-設定 (ROBOT_CONFIG の robot_config から取る。パスはリポジトリルート相対):
-  motion_task.cube_config      対象物の定義 = aprilcube の config.json (例 robot_file/target_cube/config.json)
-  device.camera.extrinsic      calibrate.py が書く外部パラメータ JSON (R_base_cam, t_base_cam)
-  device.camera.calib_points   キャリブ点の CSV (calibrate.py が使う。このノードは読まない)
-
-キャリブ: cd src/python && .venv/bin/python realsense_box/calibrate.py (dataflow は止めておく)
-
-依存: aprilcube — pyproject には入れていない。
-  cd src/python && uv pip install --python .venv/bin/python aprilcube
+realsense_camera の image を受けて推定する (カメラは開かない)。検出できない間も止まらず valid=0 を送る。
+valid の意味・設定・推定の方法・キャリブは realsense_box.md。
 """
 
 import json

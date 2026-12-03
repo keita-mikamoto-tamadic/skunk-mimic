@@ -1,29 +1,6 @@
 """xr_input — Quest コントローラのクラッチテレオペ → dora `tcp_command` (dora 動的ノード)。
 
-    CloudXR ランタイム (compose の cloudxr) ⇄ 本ノード (OpenXR クライアント)
-    本ノード ──tcp_command (TcpCommand)──▶ rsarm_controller
-    rsarm_controller ──tcp_state──▶ 本ノード (係合時の TCP 初期値)
-
-ros_for_isaaclab の xr_ros_bridge + clutch_teleop_node の dora 移植 (位置のみ版):
-  - 右グリップ (squeeze > 0.5) = クラッチ/デッドマン。握っている間だけ TCP が追従
-  - 右 B (secondary_click)     = ファインモード (XR_FINE_SCALE、スケール切替は再ラッチで跳ばない)
-  - 係合時のコントローラ向き (ヨー) をロボット +x に対応づけ、以後は変位の相対マッピング
-  - XR_USE_TORSO=1 (既定): ヘッドセットのヨー基準でコントローラ位置を測る
-    (首掛け運用で体ごと向きを変えてもロボットが動かない)
-  - 座標変換: OpenXR (x右, y上, -z前) → ロボット (x前, y左, z上)
-
-構造体レイアウトは /workspace/skunk_data_format/*.json から実行時に導出する
-(sim_base/skunk_format.py と同じ考え方 — C++ 側とドリフトしない)。
-
-環境変数:
-  CLOUDXR_DIR     既定 ~/.cloudxr (ランタイムの共有ディレクトリ)
-  XR_NODE_ID      dora ノード id (既定 xr_input)
-  XR_RATE_HZ      送信レート (既定 60)
-  XR_POS_SCALE    並進スケール (既定 1.5)
-  XR_FINE_SCALE   ファインモードのスケール (既定 0.3)
-  XR_USE_TORSO    1 = ヘッドセットヨー基準 (既定 1)
-  XR_CLUTCH_TH    クラッチしきい値 (既定 0.5)
-  XR_LOCK_Z       1 = z は係合時の高さに固定、XY 変位のみ反映 (既定 1。RSARM は定高運用)
+入出力・操作・環境変数は ../README.md (「操作」と「構成」)。
 """
 
 import json

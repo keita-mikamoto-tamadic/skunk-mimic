@@ -3,10 +3,8 @@
 #include <vector>
 #include "controller.hpp"
 
-// 3状態1入力LQRバランスコントローラ（2DOFモデル）
-// 状態: X = [ṡ, φ, φ̇]
-// 制御: T_φ = TL + TR → 速度指令に変換して送信
-// ṡ はmain.cppのEKFから受け取る、φ/φ̇ はIMU直読み
+// 3 状態 1 入力の LQR バランスコントローラ (2DOF モデル)。状態 X = [ṡ, φ, φ̇]
+// (ṡ は EKF、φ / φ̇ は IMU)。トルクを速度指令に直して送る (stabilizer.md「lqr」)
 class LqrController : public Controller {
 public:
     explicit LqrController(const RobotConfig& config);

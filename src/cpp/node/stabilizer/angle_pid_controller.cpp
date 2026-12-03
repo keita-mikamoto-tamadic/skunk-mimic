@@ -111,13 +111,8 @@ void AnglePidController::Update(const std::vector<AxisAct>& motor_status,
 }
 
 std::vector<AxisRef> AnglePidController::Compute(const RobotConfig& config) {
-    // 外側ループ: 速度PI（倒立点自動調整 + 走行指令の追従）。単位は [m/s]。
-    // 帰還の選択 (A/B):
-    //   エンコーダ r*ω — 前進の立ち上がりで車輪が後退する分 (非最小位相) が
-    //     誤差を指令より大きくし、倒れ込みが強まる = 操縦の「効き」が良い
-    //   EKF (重心の対地速度) — 物理的には正しいが、倒れ込み中は重心が動かない
-    //     ので誤差が増えず、動き出しが穏やか = 効きが鈍く感じる (実機で確認)
-    // 今はエンコーダ帰還。EKF は est_velocity_ に入っているので 1 行で切り替え可
+    // 外側ループ: 速度 PI (倒立点の自動調整 + 走行指令の追従)。単位は [m/s]。
+    // 帰還は今はエンコーダ r*ω。EKF 帰還との比較は stabilizer.md「angle_pid」
     double wheel_ground_vel = kFeedbackWheelRadius *
         (motor_status_[wheel_r_].velocity + motor_status_[wheel_l_].velocity) / 2.0;
     double velocity_error = drive_forward_ - wheel_ground_vel;
@@ -125,8 +120,7 @@ std::vector<AxisRef> AnglePidController::Compute(const RobotConfig& config) {
     double angle_offset = velocity_pid_.Compute(velocity_error, 0.0, kTickSec);
     angle_offset = std::clamp(angle_offset, -kMaxAngleOffset, kMaxAngleOffset);
 
-    // 内側ループ: 角度PID。ゲインは重心高さ h_cmd_ で Min→Max を線形補間
-    // (積分クランプは I 項出力上限 35 rad/s を保つよう ki に反比例)
+    // 内側ループ: 角度 PID。ゲインは重心高さ h_cmd_ で補間し、積分クランプは ki に反比例させる
     const double t_h = posture_enabled_
         ? std::clamp((h_cmd_ - h0_) / kMaxComRise, 0.0, 1.0) : 0.0;
     const double a_kp = kAngleKpMin + t_h * (kAngleKpMax - kAngleKpMin);
@@ -137,9 +131,8 @@ std::vector<AxisRef> AnglePidController::Compute(const RobotConfig& config) {
     double wheel_vel = angle_pid_.Compute(angle_error, -pitch_rate_, kTickSec);
     wheel_vel = std::clamp(wheel_vel, -kMaxWheelSpeed, kMaxWheelSpeed);
 
-    // 姿勢 (重心高さ): スティックのレートを積分して目標高さにし、倒立点 (kTargetPitch で
-    // 重心が車軸の真上) を保つ hip/knee を IK で 1 反復ずつ追従させる。外側ループの
-    // angle_offset は過渡補正なので IK の基準には使わない (幾何は kTargetPitch で固定)
+    // 姿勢 (重心高さ): レートを積分した目標高さに、hip/knee を IK で 1 反復ずつ追従させる。
+    // IK の基準は kTargetPitch 固定 (外側ループの angle_offset は使わない)
     if (posture_enabled_) {
         h_cmd_ = std::clamp(h_cmd_ + height_rate_ * kTickSec, h0_, h0_ + kMaxComRise);
         const double resid = posture_ik_.Step(kTargetPitch, h_cmd_, hip_cmd_, knee_cmd_, kPostureMaxStep);
@@ -153,9 +146,8 @@ std::vector<AxisRef> AnglePidController::Compute(const RobotConfig& config) {
         }
     }
 
-    // 各軸に配分。旋回は左右差動 (共通モード = バランス+前後、差動 = 旋回で直交)。
-    // 符号: 右に倒す (drive_yaw_ 正) と右輪減速・左輪増速 = 右旋回のつもり。
-    // 実機で逆だったら drive_yaw_ の符号をここで反転する
+    // 各軸に配分。旋回は左右の差動: drive_yaw_ が正なら右輪減速・左輪増速
+    // (右旋回のつもり。実機で逆ならここで符号を反転する)
     const size_t axis_count = config.axes.size();
     for (size_t i = 0; i < axis_count; i++) {
         if (i == wheel_r_ || i == wheel_l_) {

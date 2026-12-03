@@ -1,10 +1,6 @@
 """MDP of balancing the flywheel robot upright on its foot tip with the wheel torque.
 
-Observations are what the robot can sense itself (IMU tilt and gyro about X, wheel encoder velocity); the policy outputs
-the wheel torque at 100 Hz. The reward pays for staying alive, upright and still (positive kernels, so living always
-beats falling), and penalizes wheel speed, torque and its rate a little. Episodes start tilted and spinning about the
-foot tip, and pushes about the tip come every few seconds, both within the angular momentum the geared wheel can take
-up (robots.py).
+Observations, reward, starts and pushes, and the reasons behind them: flywheel_sim.md「balance の設計」.
 """
 
 from __future__ import annotations
@@ -33,10 +29,7 @@ if TYPE_CHECKING:
 # tilt beyond which the base counts as fallen [rad] (it lies on its side corner at about 45 deg)
 FALL_TILT = 0.5
 
-# wheel torque at action 1 [N m]. The motor can do 12.75 (robots.WHEEL_MAX_TORQUE), but
-# 1.0 N m for one 10 ms step already moves ~15 % of the wheel momentum budget
-# (J_total 2e-3 x 30 rad/s = 0.06 N m s) and balancing needs ~0.05 N m; a full-scale
-# action range would just make exploration noise saturate the wheel speed
+# wheel torque at action 1 [N m]: far below the motor's 12.75 on purpose (flywheel_sim.md「balance の設計」)
 ACTION_TORQUE = 1.0
 
 WHEEL = SceneEntityCfg("robot", joint_names=["wheel"])
@@ -77,12 +70,8 @@ def reset_tilted(
 
 
 def tilt_x(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """Tilt about X [rad] from the IMU gravity: the only way the base can fall.
-
-    Not the full gravity vector: its X part (tilt about Y) stays ~0 on the foot line, so the observation normalizer
-    learned a std of 1e-4 there, and the sub-mm rocking PhysX (or a real IMU) shows was then several sigma off and
-    threw the policy (a Newton policy fell on PhysX within 0.1 s).
-    """
+    """Tilt about X [rad] from the IMU gravity: the only way the base can fall. Not the full gravity vector
+    (flywheel_sim.md「balance の設計」)."""
     g = env.scene[asset_cfg.name].data.projected_gravity_b.torch
     return torch.atan2(-g[:, 1], -g[:, 2]).unsqueeze(-1)
 

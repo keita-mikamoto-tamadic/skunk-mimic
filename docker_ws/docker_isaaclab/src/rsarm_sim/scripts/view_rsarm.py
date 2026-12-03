@@ -1,13 +1,6 @@
 """Spawn the table and RSARM in Isaac Sim and keep it running (sim_base.SimApp).
 
-The arm holds its initial pose; with --bridge ros it takes joint position targets over ROS 2 like the FANUC bridge.
-With --bridge dora the blue box's pose is also published as ``box_pose`` (BoxPose, 50 Hz, robot-base frame) —
-the same struct the real robot's realsense_box node estimates, so the dora side never knows which fed it.
-
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/view_rsarm.py --viz kit
-    # right-click drag in the Newton viewer works only with Newton physics
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/view_rsarm.py --engine newton_mjwarp --viz newton
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/view_rsarm.py --bridge ros --viz kit
+With --bridge dora the blue box's pose is also published as ``box_pose``. Usage: rsarm_sim.md「スクリプト」.
 """
 
 import math

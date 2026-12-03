@@ -1,8 +1,6 @@
 """Primitive objects for the CRX-5iA tasks: a red box to pick and a yellow box to stack it on.
 
-Both rest on the ground in front of the robot (base at the origin, J1 = 0 faces +x): the red box is a free rigid
-body, the yellow box a kinematic one (fixed in place).
-The 2F-85 opens to 85 mm, so the red box (50 mm) fits between the fingers with margin.
+Where they stand and why these sizes: fanuc_sim.md「ロボットと物体」.
 """
 
 import isaaclab.sim as sim_utils

@@ -1,12 +1,8 @@
 """show_demo_image — デモ記録の画像 (demo_NNN_image.npz) を確認する。dora は不要。
 
-    cd src/python
-    .venv/bin/python rsarm_web_input/show_demo_image.py                  # 最新のデモを再生
-    .venv/bin/python rsarm_web_input/show_demo_image.py <demo_NNN_image.npz>
-    .venv/bin/python rsarm_web_input/show_demo_image.py --mp4 out.mp4    # 動画に書き出すだけ (窓を開かない)
+    cd src/python && .venv/bin/python rsarm_web_input/show_demo_image.py [<demo_NNN_image.npz>] [--mp4 out.mp4]
 
-再生中のキー: Space = 一時停止 / 再開、← → (または a / d) = 1 枚戻る / 進む、q か Esc = 終了。
-左上に 番号・時刻 [s] を重ねる。同じ名前の demo_NNN.npz があれば、その時刻の箱位置も出す。
+再生中のキーなどは rsarm_web_input.md「show_demo_image.py」。
 """
 
 import argparse

@@ -220,3 +220,32 @@ IMU_DATA_FMT  = "<14d"           # 112 bytes
 フォーマット文字列をノードに手書きせず、生成された `src/python/lib/*_format.py` の
 `pack_*` / `unpack_*` と名前付きフィールドを使ってください。
 dora の `node.send_output()` で `pa.array(list(bytes), type=pa.uint8())` として送信します。
+
+## ノード・ライブラリごとの文書
+
+説明はコードのコメントではなく、コードと同じフォルダの文書に置く (決まりは `CLAUDE.md`「Comments and documents」)。
+
+| 対象 | 文書 |
+|------|------|
+| dataflow (mimic 実機 / シム) | `dora_dataflow/dataflow_mimic.md` |
+| dataflow (rsarm の 6 本) | `dora_dataflow/dataflow_rsarm.md` |
+| dataflow (flywheel SysID、RealSense キャリブ) | `dora_dataflow/dataflow_flywheel_sysid.md`、`dataflow_realsense_calib.md` |
+| `robot_control_manager` | `src/cpp/node/robot_control_manager/README.md` |
+| `device_control_manager` | `src/cpp/node/device_control_manager/device_control_manager.md` |
+| `stabilizer` | `src/cpp/node/stabilizer/stabilizer.md`、姿勢 IK は `README_PIN_IK.md` |
+| `rsarm_controller` | `src/cpp/node/rsarm_controller/rsarm_controller.md` |
+| `imu_node` / Spresense IMU | `src/cpp/node/imu_node/imu_node.md`、`src/cpp/driver/spresense_imu.md` |
+| moteus の変換 | `src/cpp/driver/moteus_converter.md` |
+| dora の C++ ヘルパー | `src/cpp/lib/dora_helpers.md` |
+| `foctive_checker` (FOCTIVE Studio の C++ 側) | `src/cpp/tool/foctive_checker/foctive_checker.md`、GUI は `scripts/foctive_checker_gui/README.md` |
+| Python ノード | `src/python/<ノード名>/<ノード名>.md` (`robot_web_gui` だけ `README.md`)、`src/python/data_viewer.md` |
+| Web GUI 共通ライブラリ | `src/python/lib/webgui/webgui.md` |
+| 模倣学習の共有定義 | `src/python/lib/il/il.md`、手順は `lerobot_ws/README.md` |
+| DualSense の割り当て | `src/python/lib/dualsense_map.md`、実測は `scripts/dualsense_monitor/README.md` |
+| `robot_config` | `robot_config/README.md` |
+| セットアップ用スクリプト | `scripts/pcan_setup.md`、`scripts/dora_rt_damon.md` |
+| LQR / A-B 行列の計算 | `scripts/calc_lqr_gain/README.md`、`scripts/calc_ab_matrix/README.md` |
+| flywheel の SysID | `src/python/flywheel_sysid/flywheel_sysid.md`、`sysid/flywheel/scripts/sysid_fit.md` |
+| モデル生成 | `robot_file/scripts/README.md`、`README_COM_COMP.md` |
+| Isaac Lab のパッケージ | `docker_ws/docker_isaaclab/src/<パッケージ>/<パッケージ>.md` (`sim_base`、`fanuc_sim`、`flywheel_sim`、`rsarm_sim`) |
+| XR | `docker_ws/xr_control/README.md` |

@@ -1,11 +1,6 @@
 """3CoM倒立振子のラグランジュ運動方程式をSymPyで導出し、A,B行列をCSV出力する。
 
-一般化座標: q = [xb, φ]（並進位置、ピッチ角）
-3質点: ボディ(mb, Ib), 左右ホイール(mw, Iw) × 2
-拘束: ホイールは地面に接触（すべりなし）
-入力: T_φ = TL + TR（トータルトルク）
-
-出力: バランス系 3状態 [ẋb, φ, φ̇] の連続時間A,B行列
+q = [xb, φ]、状態 [ẋb, φ, φ̇]、入力 T_φ = TL + TR。モデルの定義と式は README.md。
 """
 
 import sys
@@ -20,20 +15,7 @@ from three_com_model_crate import create_three_com_params
 
 
 def derive_eom():
-    """SymPyでラグランジュ運動方程式を導出し、線形化してA,B行列を返す。
-
-    座標系:
-      - x: 前進方向（ホイール接地点の水平変位）
-      - z: 鉛直上向き
-      - φ: ピッチ角（前傾が正）
-
-    ホイール拘束（すべりなし）:
-      x_wheel = xb （ホイール接地点 = ボディ基準点）
-      θ_wheel = xb / r （ホイール回転角）
-
-    ボディCoM位置:
-      x_body = xb + L sin(φ)
-      z_body = r + L cos(φ)
+    """SymPyでラグランジュ運動方程式を導出し、線形化してA,B行列を返す（座標と拘束は README.md）。
 
     Returns:
         A_func, B_func: 3CoMパラメータを代入するとA,B行列(numpy)を返す関数
@@ -75,14 +57,9 @@ def derive_eom():
     Lag = T - V
 
     # --- 一般化力 ---
-    # T_φ はホイール反力トルク（ボディに対する反作用）
-    # 散逸: b * (xb_dot/r - (-phi_dot)) ... 簡略化のためここでは省略
     T_phi = sp.Symbol('T_phi')
 
     # ラグランジュ方程式: d/dt(∂L/∂q_dot) - ∂L/∂q = Q
-    # xb: 外力 = -T_phi/r（ホイールトルクの接地点反力）+ 摩擦
-    # ※ すべりなし拘束で T_phi がホイール回転→地面反力→並進に作用
-    # φ: 外力 = -T_phi（ホイールトルクのボディへの反作用）
 
     q = [xb, phi]
     q_dot = [xb_dot, phi_dot]
@@ -94,9 +71,7 @@ def derive_eom():
         dLdq = sp.diff(Lag, qi)
         eom.append(sp.simplify(ddt_dLdqd - dLdq))
 
-    # 外力ベクトル
-    # xb方程式: 力 = T_phi / r（トルク→接地力）- b * xb_dot / r（粘性摩擦）
-    # φ方程式: トルク = +T_phi（正トルク→前進→前傾）- b * phi_dot（粘性摩擦）
+    # 外力ベクトル（トルク→接地力 T_phi/r、粘性摩擦 b。README.md「入力と一般化力」）
     Q = [T_phi / r - b_fric * xb_dot / r, T_phi - b_fric * phi_dot]
 
     # EoM: M(q) * q_ddot + h(q, q_dot) = Q
@@ -119,11 +94,7 @@ def derive_eom():
     print(f"  ẍb = {sp.simplify(xb_ddot_expr)}")
     print(f"  φ̈  = {sp.simplify(phi_ddot_expr)}")
 
-    # --- 線形化（φ=0, φ̇=0, ẋb=0 周りで展開）---
-    # 状態ベクトル: [ẋb, φ, φ̇]
-    # f1 = ẍb(ẋb, φ, φ̇, T_phi)
-    # f2 = φ̇
-    # f3 = φ̈(ẋb, φ, φ̇, T_phi)
+    # --- 線形化（φ=0、速度 0、入力 0 の周りで展開）。状態 [ẋb, φ, φ̇]、f = [ẍb, φ̇, φ̈] ---
 
     # 置換用シンボル（関数→シンボル）
     xb_s, xb_dot_s, phi_s, phi_dot_s = sp.symbols('xb xbd phi phid')

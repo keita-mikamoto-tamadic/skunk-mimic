@@ -116,10 +116,7 @@ def record() -> None:
 class ResetFromStates(ManagerTermBase):
     """Start each resetting env from a phase drawn with ``phase_weights`` (one per PHASES entry), then a random
     recorded state of that phase. "home" leaves the state of the events before it (the default reset).
-
-    The recorded arm target is handed to the arm action, and the grasp milestone to the place progress, through env
-    attributes their resets read (the action and termination managers reset after the events).
-    """
+    How the arm target and the grasp milestone are handed over: fanuc_sim.md「途中からの開始」."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)

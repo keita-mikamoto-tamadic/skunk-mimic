@@ -1,10 +1,7 @@
 """MDP of lifting the red box with the CRX-5iA + 2F-85: the term functions and the action / observation / reward /
 termination configs (the scene and the env are in lift_env_cfg.py).
 
-Shaped after Isaac Lab's SO-101 vial tutorial (IsaacLabTutorial, place_vial): small incremental joint actions, a
-potential-based approach term, a once-per-episode grasp milestone, a large success bonus that ends the episode, and a
-penalty for losing the box. Nothing pays a large amount per step for merely holding the box, so finishing the task
-is what pays.
+Design and the reasons behind the terms: fanuc_sim.md「lift タスク」.
 """
 
 from __future__ import annotations
@@ -87,10 +84,7 @@ def _height(env: ManagerBasedRLEnv, object_cfg: SceneEntityCfg) -> torch.Tensor:
 
 def _grasped(env: ManagerBasedRLEnv, threshold: float = 1.0) -> torch.Tensor:
     """The red box is squeezed between the fingertip pads: both press on it with more than ``threshold`` [N], from
-    opposite sides, and the fingers stopped on it short of fully closed.
-
-    Without the last two, a closed hand pushed onto the box (both pads on its top face, forces parallel) counts too.
-    """
+    opposite sides, and the fingers stopped on it short of fully closed (fanuc_sim.md「lift タスク」)."""
     pads = [env.scene.sensors[f"{name}_red_box"].data.normal_force_matrix_w.torch[:, 0, 0] for name in GRASP_LINKS]
     left, right = (torch.norm(f, dim=-1) for f in pads)
     cos = (pads[0] * pads[1]).sum(dim=-1) / (left * right).clamp(min=1e-6)
@@ -100,14 +94,8 @@ def _grasped(env: ManagerBasedRLEnv, threshold: float = 1.0) -> torch.Tensor:
 
 
 class LiftProgress:
-    """Episode-local milestones, latched the first time they hold (as the tutorial's PlacementProgress):
-
-    * ``grasped``: both pads on the box for ``grasp_steps`` consecutive steps,
-    * ``lifted``: the held box ever above its rest height by LIFTED_OFF,
-    * ``success``: the held box above its rest height by LIFT_HEIGHT for SUCCESS_STEPS consecutive steps.
-
-    ``held`` (not latched) is updated each step as well: see :func:`_held`.
-    """
+    """Episode-local milestones, latched the first time they hold: ``grasped``, ``lifted``, ``success``. ``held``
+    (not latched) is updated each step as well: see :func:`_held`. Conditions: fanuc_sim.md「lift タスク」."""
 
     def __init__(self, num_envs: int, device, grasp_steps: int = 2):
         self.grasp_steps = grasp_steps
@@ -225,10 +213,8 @@ def progress_flags(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 class ApproachProgressReward(ManagerTermBase):
-    """Pay the decrease of the tcp to red box distance, in units of ``scale`` [m] and clipped to +-1, until grasped.
-
-    A difference of potentials: hovering pays nothing, and the gradient is the same far from the box as near it.
-    """
+    """Pay the decrease of the tcp to red box distance, in units of ``scale`` [m] and clipped to +-1, until grasped
+    (a difference of potentials: fanuc_sim.md「lift タスク」)."""
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
@@ -248,10 +234,7 @@ class ApproachProgressReward(ManagerTermBase):
 
 class LiftProgressReward(ManagerTermBase):
     """While the box is held: pay each new best height of the episode, in units of ``scale`` [m] and clipped to 1, up
-    to the success height. The lift counterpart of ApproachProgressReward.
-
-    Only new bests pay, so moving the box up and down earns nothing: with a plain height difference, every rise paid
-    while the drops that came between were free whenever the hold check missed a step.
+    to the success height. The lift counterpart of ApproachProgressReward (why only new bests: fanuc_sim.md「lift タスク」).
     """
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
@@ -295,10 +278,8 @@ def held_lift_reward(env: ManagerBasedRLEnv, std: float = 0.05) -> torch.Tensor:
 
 
 def tcp_box_angle(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Relative angle between the tcp frame and the red box [rad], 0 (square) .. 0.96 (diagonal).
-
-    The box is a cube, so each tcp axis is taken to its nearest box axis, and the worst of the three counts.
-    """
+    """Relative angle between the tcp frame and the red box [rad], 0 (square) .. 0.96 (diagonal): the box is a cube,
+    so each tcp axis is taken to its nearest box axis, and the worst of the three counts."""
     robot, box = env.scene["robot"], env.scene[RED_BOX.name]
     base, _ = robot.find_bodies([GRIPPER_BASE])
     tcp_quat = robot.data.body_quat_w.torch[:, base[0]]
@@ -311,12 +292,8 @@ def tcp_box_angle(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 class AlignmentProgressReward(ManagerTermBase):
-    """Pay the decrease of the tcp to box angle, in units of ``scale`` [rad] and clipped to +-1, until grasped.
-
-    Squaring the hand to the box faces before closing gives the face grasp (finger_joint 0.29 rad) rather than the
-    weaker diagonal one (0.09 rad). A difference of potentials, as ApproachProgressReward: a reward per step for
-    being aligned paid more for hovering square to the box than the grasp bonus did, and a run settled there.
-    """
+    """Pay the decrease of the tcp to box angle, in units of ``scale`` [rad] and clipped to +-1, until grasped
+    (why, and why a difference of potentials: fanuc_sim.md「lift タスク」)."""
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
@@ -340,11 +317,7 @@ def success_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 def red_box_lost(env: ManagerBasedRLEnv, max_distance: float = RED_BOX_MAX_REACH) -> torch.Tensor:
-    """Out of reach, or non-finite.
-
-    Dropping is not lost: a drop penalty armed only once the box was lifted off taught the policy to stop just
-    below that height. A drop already costs the held_lift reward and the success bonus.
-    """
+    """Out of reach, or non-finite. Dropping is not lost (fanuc_sim.md「lift タスク」)."""
     red = env.scene[RED_BOX.name]
     finite = torch.isfinite(red.data.root_pos_w.torch).all(dim=-1)
     far = torch.norm(object_pos_b(env, RED_BOX)[:, :2], dim=1) > max_distance

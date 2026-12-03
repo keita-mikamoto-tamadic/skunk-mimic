@@ -9,20 +9,15 @@ namespace {
 // |torque| >= torque_limit がこの tick 数続いたら「トルクリミットに当たった」とみなす
 constexpr int kTorqueLimitThreshold = 100;
 
-// fixed_motor_state 指定時: RUN で最初に通す run_command の位置が、RCM が保持している
-// 指令位置からこれより離れていたら通さない [rad]。PURE_IMPEDANCE はモータ側に
-// プロファイルが無く、位置指令の飛びがそのままトルクになるため。
-// run_command を出すノードは RUN に入ったら RCM の motor_commands の位置から始めること。
+// fixed_motor_state 指定時: RUN で最初に通す run_command の位置が、保持中の指令位置から
+// これより離れていたら通さない [rad] (位置指令の飛びがそのままトルクになるため)
 constexpr double kRunEntryMaxJump = 0.05;
 
 // ff_torque がこの秒数届かなければ「途絶」とみなす (RcmStatus.flags の kFfFresh が落ちる)。
-// 値は最後に届いたものを使い続ける: 止まって保持している間はそれが正しい値で、
-// 0 に戻したり減衰させたりするとトルクの段差やずり落ちになる。
+// 値は最後に届いたものを使い続ける (README.md「Dora I/O」)
 constexpr double kFfStaleSec = 0.1;
 
-// gain_command で設定できる kp / kd scale の上限 (下限は 0)。これまで rsarm_controller が
-// GUI からの設定に掛けていた上限と同じ値。run_command のゲインには掛けない
-// (mimic の車輪は kv_scale 20 を使う): こちらは RCM が自分で作る指令のゲインだけが対象。
+// gain_command で設定できる kp / kd scale の上限 (下限は 0)。run_command のゲインには掛けない
 constexpr double kGainScaleMax = 2.0;
 
 // RCM がこの config で安全に動けるかを起動時に確かめる。満たさなければ例外。
@@ -116,10 +111,7 @@ void RobotControlManager::Configure(
         kd_set_[i] = config.axes[i].kd_scale;
     }
 
-    // commands_ を config の値で初期化する。config は「既定値」であって固定値ではない:
-    //   ゲイン (kp/kv scale): RCM が指令を作る間 (SERVO_ON 直後の STOP・READY) の値。
-    //                         RUN 中は run_command の値がそのまま通る (制御側が上書きする)
-    //   リミット            : RUN 中は run_command の値で上書きできるが、config の値が上限
+    // commands_ を config の値で初期化する。config は既定値で、固定値ではない (README.md「ゲイン」)
     commands_.resize(config.axes.size());
     for (size_t i = 0; i < config.axes.size(); i++) {
         commands_[i].velocity_limit = config.axes[i].velocity_limit;
@@ -298,11 +290,8 @@ void RobotControlManager::UpdateMotorStatus(const std::vector<AxisAct>& status) 
         }
     }
 
-    // トルクリミット連続ヒット監視（軸ごと）
-    // 既定方式: その軸の指令を OFF にするが、RUN 中は直後の Step() が run_command で
-    //   上書きするので実際には OFF にならない (STOP / READY では次の状態遷移まで OFF のまま)。
-    // fixed_motor_state 指定時: どの状態でも OFF にしない (アームの 1 軸だけ脱力させない)。
-    // どこまで止めるかは未決で、まず trip_mask (RcmStatus) で発生を見えるようにしている。
+    // トルクリミット連続ヒット監視 (軸ごと)。発生は trip_mask に記録する。
+    // OFF にするかは方式と状態による (README.md「安全機構」)
     for (size_t i = 0; i < axes_status_.size(); i++) {
         if (std::abs(axes_status_[i].torque) >= config_.axes[i].torque_limit) {
             torque_limit_count_[i]++;

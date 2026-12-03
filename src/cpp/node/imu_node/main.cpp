@@ -1,4 +1,4 @@
-// src/cpp/node/imu_node/main.cpp
+// imu_node: Spresense の IMU を読み、tick ごとに raw_imu を出す。詳細は imu_node.md
 #include "dora-node-api.h"
 #include "../../driver/spresense_imu.hpp"
 #include "../../lib/robot_config.hpp"
@@ -9,8 +9,7 @@
 static constexpr const char* kOutputImuData = "raw_imu";
 
 int main() {
-    // 取り付け回転を config (device.imu.mount_rpy_deg) から取る。ROBOT_CONFIG (必須) のファイルを読む。
-    // 読めないときは動かさない (取り付けの向きが違うまま姿勢を出すと、倒立制御が逆向きに効く)
+    // 取り付け回転を config (device.imu.mount_rpy_deg) から取る。読めないときは動かさない
     std::array<double, 3> mount_rpy{0.0, 0.0, 0.0};
     try {
         const auto config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
@@ -53,11 +52,8 @@ int main() {
                 reinterpret_cast<uint8_t*>(&c_schema));
             std::string id(info.id);
 
-            // Arrow C Data Interface の規約で c_array/c_schema の解放責務は
-            // 受け取ったこちら側にある。他ノードは ImportArray が所有権ごと
-            // 引き取るが、ここは tick の中身 (タイムスタンプ) を使わないので
-            // 直接 release を呼ぶ。呼ばないと 1 イベント ~190B が毎回漏れ、
-            // 333Hz で ~3.7MB/分 → 長時間運転で OOM (実測で特定済み)
+            // tick の中身は使わないので、import せず直接 release する (呼ばないと毎イベント漏れる。
+            // imu_node.md「tick の Arrow 配列は自分で解放する」)
             if (c_array.release)  c_array.release(&c_array);
             if (c_schema.release) c_schema.release(&c_schema);
 

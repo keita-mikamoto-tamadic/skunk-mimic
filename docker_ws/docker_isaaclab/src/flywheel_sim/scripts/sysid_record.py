@@ -1,17 +1,6 @@
 """Play a wheel position-target excitation on the flywheel with its base fixed and record the response.
 
-The sim stand-in for the real recording: the base fixed to the world (flywheel_fixed.usd), the motor driver's PD (kp, kd) as an explicit actuator at the physics step,
-with the wheel's armature and friction set to known values, so the identification can be checked against them.
-
-The physics step is the driver's position loop period (10 kHz, 0.1 ms). It matters: with the PD at 2 kHz the response
-to sysid_excite.py differs from the 10 kHz one by 1.5 mrad rms, four times what 5 % more armature changes, and a 2 kHz
-model fitted to 10 kHz data overestimates the armature by 10 % or more. The identification's own rollouts need the same
-step.
-
-Writes Isaac Sim SysID's compact CSV (t, q1, dq1, cmd1) at ``--record_hz``.
-
-    isaaclab -p /workspace/isaaclab_ws/src/flywheel_sim/scripts/sysid_record.py --excite excite.csv \
-        --out record.csv [--armature 2e-4] [--friction 0.01] [--viscous 0.0]
+The physics step is the driver's position loop period (10 kHz). Why that matters, and usage: flywheel_sim.md「スクリプト」.
 """
 
 import argparse
@@ -31,9 +20,7 @@ def main():
     parser.add_argument("--engine", choices=ENGINES, default="newton_mjwarp", help="Physics backend.")
     parser.add_argument("--dt", type=float, default=0.0001, help="Physics step = driver position loop period [s].")
     parser.add_argument("--record_hz", type=float, default=1000.0, help="Recording rate [Hz].")
-    # The 2026-11-01 re-identification (after the firmware elec-angle-calib fix) confirmed the
-    # real loop matches the design values: kp_eff 29.2, kd_eff 0.195 (robot_file/fly_wheel/
-    # fit_result.json) — the earlier 8.15/0.054 figures were a degenerate fit on a mis-calibrated motor.
+    # design values, confirmed by the re-identification (flywheel_sim.md「ホイールのモータの定数」)
     parser.add_argument("--kp", type=float, default=30.0, help="Driver position gain [N m/rad].")
     parser.add_argument("--kd", type=float, default=0.2, help="Driver velocity gain [N m s/rad].")
     parser.add_argument("--armature", type=float, default=0.0, help="True wheel armature [kg m^2].")

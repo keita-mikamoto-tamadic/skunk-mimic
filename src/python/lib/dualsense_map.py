@@ -1,27 +1,7 @@
 """DualSense (PS5) の joystick API ボタン番号を、ドライバに依らず物理ボタン名で引く。
 
-背景: 同じ DualSense でも、掴む HID ドライバで js のボタン番号が変わる。
-
-  * hid-generic (ロボットの JetPack RT カーネル。CONFIG_HID_PLAYSTATION 無し):
-      意味を知らないので HID usage の並び順に BTN_GAMEPAD(0x130)+n を機械的に振る
-      → js 番号 = usage-1 = □0 ×1 ○2 △3 L1 4 R1 5 L2 6 R2 7 Create 8 Options 9 L3 10 R3 11 PS 12
-  * hid_playstation (一般的なデスクトップ Linux):
-      物理的な意味どおりのキーコードを振る (× = BTN_SOUTH, ○ = BTN_EAST, □ = BTN_WEST, …)
-      → js 番号 = ×0 ○1 △2 □3 L1 4 R1 5 L2 6 R2 7 Create 8 Options 9 PS 10 L3 11 R3 12
-
-キーコード名 (BTN_SOUTH 等) だけでは足りない: hid-generic の BTN_SOUTH は □、
-hid_playstation の BTN_SOUTH は × を指す。なので「どのドライバか」を先に判定し、
-ドライバごとの {キーコード → 物理名} 表を JSIOCGBTNMAP (js 番号 → キーコード) に
-当てて {物理名 → js 番号} を得る。
-
-判定: sysfs の /sys/class/input/jsN/device/device/driver の実体名 (playstation /
-hid-generic)。読めない場合は JSIOCGBTNMAP の中身で推定 (BTN_C 0x132 があれば generic、
-BTN_THUMBR 0x13e があれば playstation)。環境変数 DUALSENSE_SCHEME=generic|playstation で
-強制もできる。
-
-軸は両ドライバとも左スティック = ABS_X/ABS_Y なので JSIOCGAXMAP から引く (結果は 0/1)。
-
-stdlib のみ。dualsense_input (dora ノード) と scripts/dualsense_monitor から使う。
+hid-generic (ロボット) と hid_playstation (デスクトップ) で js の番号が違うので、ドライバを判定してから
+JSIOCGBTNMAP / JSIOCGAXMAP に対応表を当てる。経緯と判定の手順は dualsense_map.md。stdlib のみ。
 """
 
 from __future__ import annotations
@@ -68,12 +48,8 @@ _KEYCODE_TO_NAME_GENERIC = {BTN_GAMEPAD + i: n for i, n in enumerate(_GENERIC_US
 
 SCHEMES = {"generic": _KEYCODE_TO_NAME_GENERIC, "playstation": _KEYCODE_TO_NAME_PLAYSTATION}
 
-# 軸の役割名と、スキームごとの {ABS コード → 役割}。
-# 左スティックは両者 ABS_X/ABS_Y だが、右スティックとトリガは割り当てが違う:
-#   hid-generic:     HID usage Z/Rz が右スティック、Rx/Ry がトリガ (ディスクリプタの並びそのまま)
-#   hid_playstation: 右スティック = ABS_RX/ABS_RY、L2/R2 = ABS_Z/ABS_RZ (意味どおり)
-# joydev の js 軸番号は ABS コード昇順なので、どちらも js 0..7 = X Y Z RX RY RZ HAT0X HAT0Y。
-# → generic: 右スティック js 2/5, L2 js 3, R2 js 4 / playstation: 右スティック js 3/4, L2 js 2, R2 js 5
+# 軸の役割名と、スキームごとの {ABS コード → 役割}。右スティックとトリガはドライバで割り当てが違う
+# (dualsense_map.md「軸の割り当て」)
 AX_LX, AX_LY, AX_RX, AX_RY, AX_L2, AX_R2, AX_DX, AX_DY = "LX", "LY", "RX", "RY", "L2", "R2", "DX", "DY"
 _AXIS_ROLES = {
     "generic": {ABS_X: AX_LX, ABS_Y: AX_LY, ABS_Z: AX_RX, ABS_RZ: AX_RY,

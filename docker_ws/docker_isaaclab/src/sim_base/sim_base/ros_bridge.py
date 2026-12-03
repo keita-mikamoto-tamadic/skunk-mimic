@@ -1,9 +1,6 @@
 """ROS 2 bridge (rclpy, no OmniGraph).
 
-Topics (names configurable):
-    pub  /clock                 rosgraph_msgs/Clock      sim time, every physics step
-    pub  /isaac_joint_states    sensor_msgs/JointState   position / velocity
-    sub  /isaac_joint_commands  sensor_msgs/JointState   position targets (matched by name), optional efforts
+Topics and options: sim_base.md「ROS 2」.
 """
 
 import argparse
@@ -44,9 +41,7 @@ class RosBridge(Bridge):
         self.node = rclpy.create_node("isaac_sim_bridge")
         self.pub_clock = self.node.create_publisher(Clock, "/clock", 10)
         self.pub_js = self.node.create_publisher(JointState, args.joint_states_topic, 10)
-        # Several ros2_control systems may publish on the commands topic (e.g. arm and gripper, 500 Hz each). Take
-        # them on an executor thread that only stores the latest value per joint; spinning per message in the
-        # physics loop costs ~1 ms each and made the commands lag by seconds.
+        # taken on an executor thread that only stores the latest value per joint (why: sim_base.md「ROS 2」)
         self.node.create_subscription(JointState, args.joint_commands_topic, self._on_command, 10)
         self._executor = rclpy.executors.SingleThreadedExecutor()
         self._executor.add_node(self.node)

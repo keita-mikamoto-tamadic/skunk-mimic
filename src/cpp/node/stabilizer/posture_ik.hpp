@@ -1,23 +1,6 @@
 #pragma once
-// posture_ik — 倒立点を変えずに重心高さを変える脚 IK (Pinocchio)。
-//
-// 問題設定: ベースのピッチを目標倒立角 θ (angle_pid の kTargetPitch) に固定したとき、
-//   (1) 全体重心が車軸 (左右ホイール関節原点の中点) の真上にある   ← 倒立点が変わらない
-//   (2) 全体重心の車軸からの高さ = h (指令値)
-// を満たす hip / knee 角 (左右対称の 2 未知数) を求める。未知数 2 / 拘束 2 で一意。
-// 「ベースを真上に動かす」のではなく「重心を真上に動かす」のがポイント — 脚リンクの
-// 質量 (全体の約半分) が膝の曲げ伸ばしで前後に動くので、ベースだけ上げると倒立点がずれる。
-//
-// モデルは robot_config の model.mjcf (robot_file/<robot>/<model>.xml。mjmodel_converter が生成し
-// com_comp.py の重心補正も入っている) を Pinocchio の MJCF パーサで読む。MuJoCo と
-// 同じファイルなので質量パラメータの二重管理が無い。
-//
-// 毎制御周期 (3 ms) に Newton 1 反復ずつ進める前提 (h はスティックでゆっくりしか
-// 動かないので warm start で十分収束する)。ヤコビアンは Pinocchio の重心ヤコビアンと
-// ホイール関節のヤコビアンから作る (2x2、左右の列を足して対称拘束)。
-//
-// ピッチの符号は mujoco_backend.quat_to_euler / imu_node の ImuData.pitch と同じ
-// (ベースを +y 軸まわりに回した角)。
+// posture_ik — 倒立点を変えずに重心高さを変える脚 IK (Pinocchio)。毎制御周期に Newton 1 反復。
+// 問題設定・解法・Pinocchio の使い方は README_PIN_IK.md
 
 #include <string>
 #include <Eigen/Core>
@@ -37,9 +20,7 @@ public:
     bool loaded() const { return loaded_; }
 
     // 脚角 (左右同じ) とピッチ θ での、全体重心の車軸からのオフセット [m]。
-    // [0] = 水平 (world x。0 なら倒立点)、[1] = 高さ (world z)。
-    // 2 成分ベクトルなので .x()/.y() ではなく [0]/[1] でアクセスする
-    // (.y() が空間の y (ロボット左右) と紛らわしいため)
+    // [0] = 水平 (world x。0 なら倒立点)、[1] = 高さ (world z)。.y() は空間の y と紛らわしいので使わない
     Eigen::Vector2d ComRelAxle(double hip, double knee, double pitch);
 
     // Newton 1 反復: 残差 r = ComRelAxle - [0, h_target] を減らす方向に hip/knee を更新し、

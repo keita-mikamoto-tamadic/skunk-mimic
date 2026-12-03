@@ -1,10 +1,6 @@
 """A,B行列のCSVからLQRゲインを計算し、CSV出力する。
 
-2DOF (3状態1入力) と 3DOF (4状態2入力) の両方に対応。
-A,B行列のサイズから自動判定する。
-
-入力: A.csv / A_3dof.csv, B.csv / B_3dof.csv（calc_ab_matrixの出力）
-出力: lqrGain.csv
+入出力とモデルごとの重みは README.md。
 """
 
 import argparse

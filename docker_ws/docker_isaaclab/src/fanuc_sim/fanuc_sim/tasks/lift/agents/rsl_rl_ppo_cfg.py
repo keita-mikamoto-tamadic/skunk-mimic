@@ -9,10 +9,7 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 @configclass
 class BoundedGaussianDistributionCfg(RslRlMLPModelCfg.GaussianDistributionCfg):
     """Gaussian policy head whose standard deviation is clamped to ``std_range`` (rsl_rl GaussianDistribution).
-
-    Without a cap the entropy bonus inflates the std once actions are clipped to [-1, 1], and noise that large
-    random-walks the gripper so the approach cannot be learned (the tutorial's finding).
-    """
+    Why the cap: fanuc_sim.md「lift タスク」."""
 
     std_range: tuple[float, float] = (0.05, 0.3)
 

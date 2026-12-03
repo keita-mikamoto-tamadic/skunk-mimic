@@ -1,17 +1,5 @@
-/**
- * device_control_manager: モーター通信 + motor_status/imu_data 出力
- *
- * 責務:
- *   - tick 駆動でモーター送受信 → motor_status 出力
- *   - motor_commands 受信 → コマンドバッファ更新
- *   - raw_imu 受信 → imu_data パススルー出力
- *   - SCHED_FIFO / CPU affinity 設定（リアルタイム）
- *
- * MotorDriver インターフェースで transport + protocol を切り替え:
- *   transport="dummy"                    → DummyDriver（テスト用）
- *   transport="socketcan", protocol="moteus"  → MoteusCanDriver（CAN-FD + moteus）
- *   transport="socketcan", protocol="foctive" → FoctiveCanDriver（CAN-FD + FOCTIVE）
- */
+// device_control_manager: tick ごとにモータと送受信して motor_status を出す。
+// IMU の中継と FOCTIVE の設定・キャプチャ要求も受け持つ。詳細は device_control_manager.md
 #include <iostream>
 #include <map>
 #include <memory>
@@ -31,9 +19,6 @@
 #include "../../driver/foctive_can_driver.hpp"
 #include "../../driver/dummy_driver.hpp"
 
-// config パスは環境変数 ROBOT_CONFIG で指定する (必須)。読むのは device.bus と device.motor。
-// 相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
-
 // 入出力ID
 constexpr const char* kInputTick          = "tick";
 constexpr const char* kInputMotorCommands = "motor_commands";
@@ -47,13 +32,8 @@ constexpr const char* kOutputSettingsResult = "settings_result";
 constexpr const char* kOutputParamDump      = "param_dump";
 constexpr const char* kOutputCaptureResult  = "capture_result";
 
-// 制御ループ (メインスレッド) だけを SCHED_FIFO にする。
-//   - CPU の割り当ては dataflow yaml の cpu_affinity (dora が pre_exec で全スレッドに適用)
-//   - SCHED_FIFO は dora が配布しない設計 (docs/realtime-tuning.md) なのでノード側で付ける
-//   - init_dora_node() の後で呼ぶこと: 前に呼ぶと dora ランタイム (zenoh の
-//     rx/tx ワーカー) が FIFO を継承し、同一 CPU でメインループと競合して起動時の
-//     ピア接続が完了せず、motor_status が daemon 中継 (遅延 +数 ms) になる (実測)
-//   - 権限は limits.conf の rtprio (setcap 不要。setcap だと secure-exec になる)
+// メインスレッドだけを SCHED_FIFO にする。init_dora_node() の後で呼ぶこと
+// (device_control_manager.md「リアルタイム設定」)
 static void SetRealtimePriority(int32_t priority) {
     struct sched_param param;
     param.sched_priority = priority;
@@ -73,22 +53,17 @@ static std::unique_ptr<MotorDriver> CreateDriver(const std::string& transport,
     return std::make_unique<MoteusCanDriver>();
 }
 
-// CAN チャンネル単位のドライバ束。ドライバは 1 インスタンス = 1 バス
-// (SocketCanComm を値で保持) なので、comm_ch 毎にインスタンス化して束ねる。
-// axes は config.axes の部分列で全体順序を保持する。ドライバ内部の
-// expected_ids_ / last_frames_ は最初に渡した axes で確定するため、
-// 各インスタンスには常に同じ部分列を渡すこと。
+// CAN チャンネル 1 本ぶんのドライバと所属軸 (device_control_manager.md「複数チャンネル」)
 struct ChannelBundle {
     std::string netdev;
     std::unique_ptr<MotorDriver> driver;
-    std::vector<AxisConfig> axes;       // このチャネル所属の軸
+    std::vector<AxisConfig> axes;       // このチャネル所属の軸。ドライバには常にこの並びを渡す
     std::vector<size_t> global_index;   // per-ch 位置 j → config.axes の index
     std::vector<AxisRef> cmd_buf;       // SendCommands 用の再利用バッファ
 };
 
 int main() {
-    // config は dora 接続前に読む: 設定の誤り (パス、形) で dataflow の起動そのものを失敗させ、
-    // dora なしの単体起動 (ROBOT_CONFIG 解決の検証等) も可能にする
+    // config は dora 接続前に読む (不正なら dataflow の起動を失敗させる)
     RobotConfig config;
     try {
         config = robot_config::LoadFromFile(robot_config::ResolveConfigPath());
@@ -102,7 +77,7 @@ int main() {
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
 
-    // dora ランタイム生成後にメインスレッドだけ RT 化 (理由は SetRealtimePriority のコメント)
+    // dora ランタイム生成後にメインスレッドだけ RT 化
     SetRealtimePriority(80);
 
     // ドライバ初期化: comm_ch 毎に 1 インスタンス
@@ -144,23 +119,11 @@ int main() {
     bool have_commands = false;            // 一度でも指令を受けたか
     std::vector<uint8_t> logged_states;    // 変化検出してログを間引く用 (motor_state のみ)
 
-    // moteus は watchdog_timeout (既定 100ms) 以内にコマンドフレームが来続けないと
-    // kPositionTimeout に落ちるため、一度指令を受けたら以降は毎 tick 最新指令を
-    // 再送して DCM が watchdog を食わせ続ける (指令元は変化時に送るだけでよく、
-    // WiFi 越しの指令元でも瞬断でモータが止まらない)。moteus の指令フレームは
-    // query 同梱なので motor_status も従来どおり流れる。foctive は従来挙動。
+    // moteus は指令が途切れると watchdog で止まるので、毎 tick 最新の指令を送り直す
     const bool resend_commands = (config.protocol != "foctive");
 
-    // 通信途絶の判定: 全軸が kNoResponseTicks 回連続で無応答なら「バス途絶」
-    // (モータ電源断・配線断・ERROR-PASSIVE)。途絶中は保持している指令を全 OFF に
-    // 上書きし、電源復帰の初回フレームが必ず StopMode になるようにする
-    // (RUN 中の速度指令を保持したまま復帰すると暴走する)。motor_status には
-    // ドライバが立てた fault=NoResponse がそのまま乗るので、RCM の
-    // fault_evaluator が OFF に遷移させ、GUI にも OFF が出る。
-    // 判定は軸ごとの連続無応答カウンタで行う。1〜数 tick の取りこぼし
-    // (2ms 受信窓に間に合わなかった等) は正常運転でも起きるため、閾値未満は
-    // 直前の正常値で埋めて fault を立てない (RCM の evaluator は fault=255 を
-    // 見た瞬間に OFF へ落とすため、1 発で立てると READY/RUN 中に誤停止する)。
+    // 通信途絶の判定 (device_control_manager.md「通信途絶の判定」): 軸ごとに連続無応答を数え、
+    // 閾値未満は直前の値で埋める。全軸が閾値以上ならバス途絶として指令を全 OFF にする
     constexpr int kNoResponseTicks = 33;  // ≒ 100ms @3ms tick
     std::vector<int> axis_silent_ticks(axis_count, 0);   // 連続無応答 (安全判定用、応答で 0 に戻る)
     std::vector<int> axis_dropped_total(axis_count, 0);  // 累積無応答回数 (観測用、戻らない)
@@ -171,9 +134,7 @@ int main() {
     int can_count = 0;
     long can_sum = 0;
     long can_max = 0;
-    // motor_status の send_output 所要 (呼び出し→戻り = zenoh put の同期部分)。
-    // 1 秒窓の avg/max を latency に載せる (RCM 側 transit の max スパイクが
-    // 送信側で発生しているか、受信側/経路かを切り分ける)
+    // motor_status の send_output の所要時間 (1 秒窓の avg / max を latency に載せる)
     long send_sum = 0, send_max = 0;
     int send_count = 0;
     double send_avg_last = 0, send_max_last = 0;
@@ -212,9 +173,7 @@ int main() {
             auto arr = std::static_pointer_cast<arrow::UInt8Array>(
                 import_result.ValueOrDie());
 
-            // IMU パススルー: 即コピーして自前バッファから再送する。
-            // 受信 Arrow の re-export (旧 ForwardOutput) は中身がゼロ化する
-            // ため不可 (dora_helpers.hpp の ForwardOutput コメント参照)。
+            // IMU の中継: コピーしてから再送する (受信した Arrow をそのまま戻すと中身がゼロになる)
             if (id == kInputImuData) {
                 ImuData imu = ReceiveStructArray<ImuData>(arr, 1)[0];
                 ZeroCopySendStruct(node, kOutputImuData, imu);
@@ -239,12 +198,7 @@ int main() {
                         c.motor_state = MotorState::OFF;
                     }
                 }
-                // コマンド到達の確認ログ。moteus watchdog 対策で送信側は
-                // 同一コマンドをストリームし続けるため、内容が変わった時だけ出す。
-                // 「送ったのに動かない」ときの切り分けに使う。
-                // ログは各軸の motor_state (モード) が変わった時だけ。ref_val は
-                // STOP/READY 中に毎 tick 微小変化する (現在位置追従・補間) ので
-                // 全体比較すると 333Hz で出続けてしまう。
+                // 指令が届いたことの確認ログ。motor_state が変わったときだけ出す
                 {
                     std::vector<uint8_t> states(latest_commands.size());
                     for (size_t i = 0; i < states.size(); ++i)
@@ -277,10 +231,7 @@ int main() {
                 }
                 has_new_commands = false;
 
-                // 受信: 共有 2ms デッドライン + 各チャネル最低 1ms 保証。
-                // ReceiveStatus は全 id 受信で早期リターンするため正常系の
-                // コストは単一チャネル時と同等。未返信軸があるときのみ
-                // 最悪 ~2+(N-1) ms まで伸びる。
+                // 受信: 全チャネル共通の 2 ms 締め切り + 各チャネル最低 1 ms
                 std::vector<AxisAct> acts(axis_count);  // 未返信軸はゼロのまま
                 const auto rx_deadline = t0 + std::chrono::milliseconds(2);
                 for (auto& b : channels) {
@@ -296,8 +247,7 @@ int main() {
                     }
                 }
 
-                // 途絶判定 (軸ごとにデバウンス)。閾値未満の無応答は直前の
-                // 正常値で埋めて fault を隠し、閾値以上で初めて fault=255 を通す。
+                // 途絶判定: 閾値未満の無応答は直前の値で埋め、閾値以上で fault=255 を通す
                 size_t axes_lost = 0;
                 for (size_t i = 0; i < axis_count; ++i) {
                     if (acts[i].fault == MotorDriver::kFaultNoResponse) {
@@ -311,10 +261,7 @@ int main() {
                         axis_silent_ticks[i] = 0;
                         last_good_acts[i] = acts[i];
                     }
-                    // 可観測性: 軸ごとの無応答「累積」回数を載せる (255 で飽和)。
-                    // 連続値だと 1〜2 tick の散発的な取りこぼしは描画に映らないため、
-                    // 起動後の累積にして「増えているか / どの軸か」を data_viewer で見る。
-                    // 安全判定 (33 tick) は上の連続カウンタで行い、この値には依存しない。
+                    // 観測用: 無応答の累積回数 (255 で飽和)。安全判定には使わない
                     acts[i].silent_ticks = static_cast<uint8_t>(
                         axis_dropped_total[i] > 255 ? 255 : axis_dropped_total[i]);
                 }
@@ -370,10 +317,7 @@ int main() {
                 }
             }
             else if (id == kInputCaptureRequest) {
-                // RAM キャプチャ (FOCTIVE 電流ステップ応答)。サーボ OFF 前提で、
-                // ドライバが開始 → 全点読み出し → Idle (自動サーボ OFF) まで行う。
-                // 400 点で記録 10 ms + 読み出し ~30 往復なので短時間だが、その間
-                // ループはブロックする (設定モードと同じ)。
+                // RAM キャプチャ (FOCTIVE の電流ステップ応答)。サーボ OFF 前提で、終わるまでループは止まる
                 CaptureRequest req = ReceiveStructArray<CaptureRequest>(arr, 1)[0];
                 CaptureResult res{};
                 res.channel = req.channel;
@@ -422,12 +366,8 @@ int main() {
                 MotorDriver* driver = it->second;
 
                 switch (req.cmd) {
-                    case 1: {  // 電気角キャリブ(モータが回り数秒〜十数秒かかる)
-                        // volt_d は req.value に float ビットで載っている。
-                        // 所要時間は (1500 + 4000*pole_pairs) サンプル / 12.5kHz、
-                        // バーニア有効時は mt 方向プローブでさらに +4000*pole_pairs
-                        // (elecangle_calib.cc)。pp=14 + バーニアで約 9.1 s が下限なので
-                        // 10 s では足りない → 30 s 待つ。
+                    case 1: {  // 電気角キャリブ (モータが回る)。volt_d は req.value に float ビットで載る
+                        // 待ち時間 30 s の根拠は device_control_manager.md「設定・キャプチャ要求」
                         float volt_d;
                         std::memcpy(&volt_d, &req.value, 4);
                         float pos = 0;
@@ -437,9 +377,7 @@ int main() {
                         std::memcpy(&res.value, &pos, 4);  // 完了時の機械角
                         break;
                     }
-                    case 3: {  // 摩擦キャリブ(無負荷・自由回転。モータが回り約 40 秒)
-                        // ファームに打ち切りが無く動き出し探索次第で延びるので長めに待つ。
-                        // 推定値は応答に載らないので、上位は完了後に cmd=102 で読み直す。
+                    case 3: {  // 摩擦キャリブ (無負荷・自由回転で約 40 秒)。推定値は応答に載らない
                         bool ok = driver->FrictionCalibrate(req.device_id, 60000);
                         res.ok = ok ? 1 : 0;
                         break;

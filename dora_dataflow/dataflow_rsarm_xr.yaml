@@ -1,25 +1,12 @@
-# RSARM 実機 × XR (Quest クラッチテレオペ、FOCTIVE/can0)
-#
-#   xr_input ──tcp_command──▶ rsarm_controller ──run_command──▶ robot_control_manager ──motor_commands──▶ device_control_manager ⇄ can0
-#   foctive_robot_gui ──state_command──▶ robot_control_manager (状態・初期姿勢への移動)
-#
-# 操作は foctive_robot_gui (http://<host>:8790/) を run mode で: サーボON → READY → RUN で XR が効く。
-#
-# dataflow_rsarm_xr_isaac.yaml のデバイス側を本物の DCM にしたもの。制御側は同一バイナリで、
-# 初期姿勢への移動 (READY) は RCM が行い、foctive_robot_gui の RUN (run mode) でテレオペ有効。
-# 前提は dataflow_rsarm.yaml と同じ (キャリブ・imp ゲイン・CAN UP)。
-#
-# 起動: bash scripts/xr_up.bash real (dora + cloudxr + xr_input 一括)。終了は scripts/xr_down.bash。
+# RSARM 実機 × XR (Quest のクラッチテレオペ): dataflow_rsarm.yaml + xr_input。
+# 起動は bash scripts/xr_up.bash real。詳細は dataflow_rsarm.md「XR」
 _unstable_debug:
   enable_debug_inspection: true
 
 nodes:
 
-  # 状態 (OFF / STOP / READY / RUN) と安全ゲート。モータへの指令 (motor_commands) を出すのはこのノードだけ。
-  # STOP の保持と READY の初期姿勢移動はここが作り (rsarm_v0.json の fixed_motor_state: PURE_IMPEDANCE)、
-  # RUN 中は rsarm_controller の run_command を通す (位置は機械リミットに収める)。
-  # watchdog 入力 (motor_status 途絶 → SERVO_OFF) は繋がない: 配送のゆらぎで誤って落ちるとアームが脱力する。
-  # CAN の途絶は DCM が fault 255 で知らせ、RCM が OFF に落とす
+  # 状態と安全ゲート。motor_commands を出すのはこのノードだけ。
+  # watchdog 入力はわざとつながない (dataflow_rsarm.md「RCM の watchdog 入力をつながない」)
   - id: robot_control_manager
     path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
     env:
@@ -36,8 +23,7 @@ nodes:
       - state_status
       - rcm_status   # RcmStatus: READY 進捗・受理しなかった理由・停止理由
 
-  # RUN の中身 (run mode: テレオペ、debug mode: 軸ごとの目標) と重力補償。
-  # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
+  # RUN の中身と重力補償。指令は run_command として RCM へ渡す
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:
@@ -61,8 +47,7 @@ nodes:
 
   - id: device_control_manager
     path: ../src/cpp/node/device_control_manager/build/device_control_manager
-    # CAN 制御ループを CPU1 に隔離 (dora が pre_exec で全スレッドに適用)。
-    # SCHED_FIFO は DCM 自身がメインスレッドにだけ付ける (init 後)。dataflow_mimic.yaml と同じ
+    # 制御ループを CPU1 に隔離する (device_control_manager.md「リアルタイム設定」)
     cpu_affinity: [1]
     env:
       ROBOT_CONFIG: *robot_config
@@ -76,9 +61,7 @@ nodes:
       - settings_result
       - param_dump
 
-  # 操作パネル (http://<host>:8790/)。状態の操作は RCM へ、RUN の動き方は rsarm_controller へ送り、
-  # 状態を表示するだけ (指令値は作らない)。緊急サーボ OFF を出すのもこのノード
-  # (rsarm_web_input / rsarm_policy のページの停止ボタンと Esc は、このノードを呼ぶ)
+  # 操作パネル (http://<host>:8790/)。緊急サーボ OFF を出すのはこのノードだけ
   - id: foctive_robot_gui
     path: ../src/python/run_node.bash
     args: foctive_robot_gui/foctive_robot_gui.py
@@ -126,8 +109,7 @@ nodes:
       - drive_command
       - home_command
 
-  # RealSense の画像を配る汎用カメラノード (image: bgr8 + 内部パラメータ。形式は lib/image_msg.py)。
-  # カメラが無くても止まらず、繋がるまで何も送らない。REALSENSE_DEPTH=1 で depth も出る
+  # RealSense の画像を配る (カメラが無くても止まらない)
   - id: realsense_camera
     path: ../src/python/run_node.bash
     args: realsense_camera/realsense_camera.py
@@ -137,8 +119,7 @@ nodes:
       - image
       - depth
 
-  # 箱位置の推定 (シムの isaac_sim/box_pose と同じ受け口)。画像が来ない・未キャリブでも
-  # valid=0 を送って動き続ける (start barrier・dataflow を塞がない)
+  # 箱位置の推定 (画像が来ない・未キャリブでも valid=0 を送り続ける)
   - id: realsense_box
     path: ../src/python/run_node.bash
     args: realsense_box/realsense_box.py

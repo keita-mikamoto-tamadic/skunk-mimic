@@ -1,31 +1,7 @@
-# mimic_v2_5 実機運転 (state machine 経由の通常運転フロー)。
+# mimic_v2_5 実機の通常運転 (ステートマシン経由)。構成・起動・わざとそうしている点は dataflow_mimic.md、
+# 起動の全手順は docs/robot_start.md
 #
-# state 遷移は robot_web_gui (ブラウザ) か dualsense_input (パッド) でトリガする。
-#
-#   robot_web_gui ──state_command──▶ robot_control_manager ──motor_commands──▶ device_control_manager (can0+can1)
-#        ▲                              │  ▲                                     │
-#        └────────state_status──────────┘  └── run_command ── stabilizer ◀───────┤ motor_status / imu_data
-#                                                                                └◀─ raw_imu ── imu_node
-#
-# 起動 (全部 robot 上。PC 側に dora は不要):
-#   1) robot: bash scripts/pcan_setup.bash can0 can1 keep
-#   2) robot: bash scripts/keep_serial_open.bash        (別ターミナル、IMU)
-#   3) robot: bash scripts/dora_rt_damon.bash           (別ターミナル)
-#   4) robot: dora start dora_dataflow/dataflow_mimic.yaml
-#   5) robot: cd src/python && \
-#             ROBOT_CONFIG=robot_config/mimic_v2_5.json uv run robot_web_gui/robot_web_gui.py
-#             (dynamic ノードが attach するまで dataflow は開始バリアで待つ)
-#   6) PC のブラウザで http://<robot-ip>:8766/
-#   robot 側の生データ表示 (任意、dataflow 非依存の pull 型なので起動手順に影響しない):
-#             cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
-#   表示側:   DORA_COORDINATOR_ADDR=<robot-ip> ROBOT_CONFIG=robot_config/mimic_v2_5.json \
-#             python3 tools/gui/web_monitor.py
-#
-# robot_config のパスは、下の robot_control_manager の ROBOT_CONFIG (&robot_config) の 1 か所に書く。
-# 設定を読む他のノードは *robot_config で同じ値を受け取り、各自がファイルを読む。dora が起動しないもの
-# (上の表示ツール、dynamic ノード) には、起動するシェルで ROBOT_CONFIG を渡す。
-#
-# topic inspection (web_monitor の dora topic echo) 用に true を維持。
+# 表示ツール (dora topic echo) が使うので true のままにする
 _unstable_debug:
   enable_debug_inspection: true
 
@@ -37,12 +13,8 @@ nodes:
       # robot_config のパスはここ 1 か所 (設定を読む他のノードは *robot_config で同じ値を受け取る)
       ROBOT_CONFIG: &robot_config robot_config/mimic_v2_5.json
     inputs:
-      # 注: watchdog 入力 (30ms タイマー。v2 時代の dataflow では繋いでいた) は繋がない。
-      # motor_status 途絶時は moteus 自身の watchdog (100ms, kPositionTimeout)
-      # がモータを止めるので RCM 側の検出は冗長で、配送ジッタでの誤発動
-      # (勝手に SERVO_OFF) の実害の方が大きい。
-      # 操作元の切り替え: robot_web_gui / dualsense_input のどちらか一方
-      # (dora の入力は 1 名前 1 ソース)。下の該当ブロックの有効/無効と揃えること。
+      # watchdog 入力 (30 ms タイマー) はわざとつながない (dataflow_mimic.md「RCM の watchdog 入力をつながない」)
+      # 操作入力はどちらか一方だけ。切り替えは dataflow_mimic.md「操作入力の切り替え」の 3 か所を揃える
       # state_command: robot_web_gui/state_command
       state_command: dualsense_input/state_command
       motor_status: device_control_manager/motor_status
@@ -60,8 +32,7 @@ nodes:
       motor_status: device_control_manager/motor_status
       imu_data: device_control_manager/imu_data
       state_status: robot_control_manager/state_status
-      # 走行指令 (~50Hz)。300ms 途絶で 0 扱い (stabilizer 側の安全網)。
-      # robot_web_gui に戻すときはこの行も外すこと (ソースが消えると起動エラー)
+      # 走行指令。robot_web_gui に戻すときはこの行も外す (送り元が無いと起動エラー)
       drive_command: dualsense_input/drive_command
     outputs:
       - run_command
@@ -69,8 +40,7 @@ nodes:
 
   - id: device_control_manager
     path: ../src/cpp/node/device_control_manager/build/device_control_manager
-    # CAN 制御ループを CPU1 に隔離 (dora が pre_exec で全スレッドに適用)。
-    # SCHED_FIFO は DCM 自身がメインスレッドにだけ付ける (init 後)。
+    # 制御ループを CPU1 に隔離する (device_control_manager.md「リアルタイム設定」)
     cpu_affinity: [1]
     env:
       ROBOT_CONFIG: *robot_config
@@ -92,20 +62,10 @@ nodes:
     outputs:
       - raw_imu
 
-  # 操作 GUI ―― robot ローカルの dynamic ノード (分散配置はやめた)。
-  # PC daemon への配置 (_unstable_deploy: machine: pc) は zenoh 経由になり、
-  # state_command (SERVO_OFF 含む) が数秒届かない・daemon 負荷・WARN 洪水・
-  # バージョン一致など問題が多かった。robot 上で動かして PC はブラウザで
-  # http://<robot-ip>:8766/ を開くだけにする。robot 側の全経路がローカルになる。
-  # dynamic は全 attach まで開始バリアで待つため、常時起動しない data_viewer 等は
-  # ここに入れない (表示は data_viewer.py / web_monitor で)。
-  # robot_web_gui と dualsense_input は排他 (dora の入力は 1 名前 1 ソース)。
-  # 切り替えるときは RCM の state_command のソースと、この 2 ブロックの
-  # 有効/無効を必ず揃えること。
+  # 操作入力 (robot 上の dynamic ノード)。robot_web_gui と dualsense_input はどちらか一方だけ有効にする
+  # (dataflow_mimic.md「操作入力の切り替え」)。表示ツールはここに入れない (開始バリアを塞ぐ)
   #
-  # ブラウザ版 (http://<robot-ip>:8766/)。今は無効。
-  # 起動: cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json \
-  #         uv run robot_web_gui/robot_web_gui.py
+  # ブラウザ版。今は無効
   # - id: robot_web_gui
   #   path: dynamic
   #   inputs:
@@ -117,17 +77,7 @@ nodes:
   #   outputs:
   #     - state_command
 
-  # DualSense (PS5) 版。今はこちらが有効。
-  # 起動: cd src/python && uv run dualsense_input/dualsense_input.py
-  # パッドが未接続でも起動し、切断しても落ちない (開始バリアを塞がないため)。
-  # 切断時: state_command は送らない (RCM の状態を維持)。drive_command は 0 に
-  # 戻して送り続ける (加えて stabilizer 側も 300ms 途絶で 0 扱い)。
-  # 左スティック上下 = 前後 (上が前進)、左右 = 旋回。右スティック上下 = 重心高さのレート
-  # (上が上げる。stabilizer の posture IK が倒立点を変えずに hip/knee を動かす)。
-  # 割り当てと実測根拠は scripts/dualsense_monitor/README.md。
-  # 状態/IMU の表示は持たないので、見たいときは別途 pull 型のビューアを使う:
-  #   robot: cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
-  #   PC:    DORA_COORDINATOR_ADDR=<robot-ip> python3 tools/gui/web_monitor.py
+  # DualSense (PS5) 版。今はこちらが有効
   - id: dualsense_input
     path: dynamic
     outputs:

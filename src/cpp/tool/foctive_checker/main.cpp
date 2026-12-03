@@ -1,32 +1,8 @@
 // foctive_checker: FOCTIVE をロボット (dora) の外から 1 軸ずつ確かめるための実行ファイル。
-//
-//   scripts/foctive_checker_gui (Python の GUI) ⇄ 標準入出力の JSON ⇄ foctive_checker ⇄ CAN
-//
-// CAN とプロトコルは device_control_manager と同じ FoctiveCanDriver をそのまま使う
-// (プロトコルをここに書き写さない)。dora にも arrow にも依存しない。
+// scripts/foctive_checker_gui と標準入出力の JSON (1 行 1 メッセージ) で話し、CAN は DCM と同じ
+// FoctiveCanDriver を使う。メッセージの一覧と動作の決まりは foctive_checker.md
 //
 // 使い方: foctive_checker [--period-ms N] <canX> [<canY> ...]
-//
-// 入力 (標準入力、1 行 1 つの JSON)。"seq" を付けた要求には同じ seq の reply が 1 つ返る:
-//   {"op":"nodes","seq":1,"ids":[1,2]}      対象のデバイス ID を決める。全チャンネルに Idle を送り、
-//                                           応答のあったチャンネルに割り当てる (問い合わせた軸はサーボ OFF になる)
-//   {"op":"ref","seq":2,"axis":0,"ref":{"motor_state":7,"ref_val":0,...}}   軸の指令 ("axis":"all" で全軸)
-//   {"op":"off","seq":3}                    全軸 OFF (次の周期を待たずに送る)
-//   {"op":"settings","seq":4,"axis":0,"cmd":104,"index":10,"value":0}       設定モード (cmd は FOCTIVE の
-//                                           SettingsCmd。value は uint32 の生ビット)
-//   {"op":"capture","seq":5,"axis":0,"channel":1,"num_samples":400,"cur_d":0,"cur_q":1.0}
-//   {"op":"quit"}                           全軸 OFF を送って終了 (標準入力が閉じたとき・SIGINT / SIGTERM も同じ)
-//
-// 出力 (標準出力、1 行 1 つの JSON):
-//   {"ev":"hello","channels":[...],"period_ms":10}   起動完了
-//   {"ev":"fatal","error":"..."}                     起動できない (終了コード 2)
-//   {"ev":"status","axes":[{...}]}                   毎周期の状態
-//   {"ev":"busy","seq":4}                            時間のかかる処理に入った (終わるまで周期処理は止まる)
-//   {"ev":"forced_off","axis":0,"device_id":1}       応答が途絶えた軸の指令を OFF に戻した
-//   {"ev":"reply","seq":4,"ok":true,...}
-//
-// ドライバは標準出力へ直接 printf する (パラメータの一覧) ので、起動時に標準出力を退避して
-// JSON 専用にし、fd 1 は標準エラーへ向ける。
 
 #include <fcntl.h>
 #include <poll.h>
@@ -67,7 +43,7 @@ constexpr size_t kCaptureCapacity =
     sizeof(CaptureResult::data) / sizeof(CaptureResult::data[0]);
 
 // 設定モードの待ち時間 [ms]。device_control_manager と同じ値
-// (根拠は src/cpp/node/device_control_manager/main.cpp の settings_request の処理)
+// (根拠は src/cpp/node/device_control_manager/device_control_manager.md「設定・キャプチャ要求」)
 constexpr int kTimeoutCalibMs = 30000;
 constexpr int kTimeoutFrictionCalibMs = 60000;
 constexpr int kTimeoutPosOffsetMs = 50;
@@ -78,9 +54,8 @@ constexpr int kTimeoutSaveMs = 200;
 constexpr int kTimeoutLoadDefaultMs = 100;
 constexpr int kTimeoutCaptureMs = 2000;
 
-// SIGINT / SIGTERM: 終了を予約する。ドライバの受信待ち (poll) はシグナルで戻るが、待ちに入る
-// 直前に届いたシグナルでは戻らない。取りこぼさないよう、以後は 10 ms ごとの SIGALRM で
-// 待ちを起こし続ける (キャリブの完了待ちの最中でも、すぐ全軸 OFF を送って終了できる)。
+// SIGINT / SIGTERM: 終了を予約し、以後は 10 ms ごとの SIGALRM でドライバの受信待ちを起こし続ける
+// (foctive_checker.md「シグナルで待ちを打ち切る」)
 volatile sig_atomic_t g_stop = 0;
 void OnSignal(int) {
   g_stop = 1;

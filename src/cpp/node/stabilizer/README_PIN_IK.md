@@ -24,6 +24,9 @@ hip / knee を動かして全体重心の高さを変える。右スティック
 
 未知数は hip と knee の 2 つ (左右は対称に同じ値)。拘束 2 本なので一意に決まる。
 
+動かすのは「ベース」ではなく「重心」である。脚のリンクは全体の質量の約半分を占め、膝の曲げ伸ばしで前後に動く。
+そのため、ベースを真上に動かすだけでは倒立点がずれる。
+
 記号:
 - θ … ベースのピッチ (ImuData.pitch と同じ符号: ベースを +y 軸まわりに回した角)
 - q_hip, q_knee … 脚角 (左右同じ)
@@ -32,7 +35,7 @@ hip / knee を動かして全体重心の高さを変える。右スティック
 
 ## 2. 解法 — Newton 法を 1 周期 1 反復
 
-h はスティックで秒オーダーでしか変わらない (既定 `kMaxComHeightVel` = 0.03 m/s) ので、
+h はスティックで秒オーダーでしか変わらない (`kMaxComHeightVel` = 0.015 m/s) ので、
 毎制御周期 (3 ms) に Newton を 1 反復ずつ進めれば十分追従する (warm start)。
 検証では 0.03 m/s のランプに対し残差 0.09 mm (= 1 tick 分の遅れ) で追従した。
 
@@ -67,6 +70,7 @@ pinocchio::Data data(model);
 ```
 
 - `robot_file/mimic_v2_5/mimic_v2_5.xml` (robot_file/scripts/mjmodel_converter.py が生成) をそのまま読む。
+  `com_comp.py` の重心補正も入っている。MuJoCo と同じファイルなので、質量パラメータを二重に持たない。
 - ルートは `JointModelFreeFlyer` を明示する (MJCF の `<joint type="free"/>` があっても引数で指定)。
 - MJCF の `fullinertia` / `<default class>` / `<keyframe>` (→ `model.referenceConfigurations["standing"]`) は
   読める。`<actuator>` / `<sensor>` は無視される。

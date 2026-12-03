@@ -1,17 +1,9 @@
 """flywheel ホイール軸の armature/摩擦を実測データに mujoco.sysid でフィットする (ホスト実行)。
 
-flywheel_sysid dora ノードの記録 CSV (sysid/flywheel/data/record_*.csv, t,q1,dq1,cmd1 @1kHz)
-に対し、robot_file/fly_wheel/flywheel_sysid.xml (ベース固定 + PD アクチュエータ) の
-gain_scale / tau_max / armature / damping / frictionloss をロールアウト残差最小化で推定する。
-依存は mujoco + numpy + matplotlib のみ (isaaclab 不要)。src/python の uv 環境で回す:
-
     cd src/python && uv run ../../sysid/flywheel/scripts/sysid_fit.py \
         ../../sysid/flywheel/data/record_*.csv
 
-結果: fit_result.json と、記録ごとの実測 vs ロールアウト比較 fit_<record>.jpg
-(いずれも最初の record と同じディレクトリ)。--model / --out / --no-plot で変更可。
-同定の健全性チェックはシム既知真値で可能: sysid_record.py --armature 2e-4 --friction 0.01
-で作った CSV をフィットして真値が戻るか見る。
+入出力・推定するパラメータ・モードの説明は sysid_fit.md。
 """
 
 import argparse
@@ -49,13 +41,7 @@ def _joint_modifier(attr: str):
 
 
 def _gain_scale_modifier():
-    """kp/kv を同率スケール (firmware の imp_kp/imp_kd 比は既知として保存)。
-
-    実測の Kd/Kp 比 ≈ 1/144 は firmware 設定比 0.2/30 = 1/150 とほぼ一致しており、
-    単位換算 (A/rad → N·m/rad、おそらく torq_const) が両ゲインに同率で掛かる
-    という仮説に基づく。<position> は内部的に general actuator
-    (gainprm[0]=kp, biasprm=[0,-kp,-kv]) なので 3 箇所を書き換える。
-    """
+    """kp/kv を同率スケールする (gainprm[0] と biasprm[1:3] の 3 箇所。根拠は sysid_fit.md)。"""
     def modifier(spec: mujoco.MjSpec, param: sysid.Parameter):
         s = float(np.asarray(param.value).flat[0])
         for a in spec.actuators:
@@ -81,12 +67,7 @@ def _tau_max_modifier():
 
 
 def _torque_actuator(spec: mujoco.MjSpec) -> mujoco.MjSpec:
-    """<position> アクチュエータを直接トルク (gain=1, bias なし) に変換する。
-
-    torque モードの記録 (flywheel_sysid --mode torque) は cmd1 列が τ [N·m] で、
-    firmware 側は kp_scale=kv_scale=0 の τ_FF のみ (台形プロファイル非経由) なので、
-    モデル側も ctrl がそのままトルクになる形にする。
-    """
+    """<position> アクチュエータを直接トルク (gain=1, bias なし) に変換する (torque モードの記録用)。"""
     for a in spec.actuators:
         if a.name == "wheel":
             a.gainprm[0] = 1.0
@@ -205,12 +186,7 @@ def save_plot(csv_path: str, rollout, out_path: str):
 
 
 def shape_trapezoid(cmd, dt, vel_limit, accel_limit):
-    """firmware TrajProfile 位置モードの忠実移植 (ref/foctive lib/traj_profile.cc)。
-
-    毎サンプル SetTargetPos(cmd[i]) → UpdatePosMode(dt) 相当。(pos_ref, vel_ref) を返す。
-    firmware は制御タスク周期で回しているが、形状は a/v 制限が支配的なので
-    1 kHz 離散化で実用上一致する (残差で検証)。
-    """
+    """firmware TrajProfile 位置モードの移植 (ref/foctive lib/traj_profile.cc)。(pos_ref, vel_ref) を返す。"""
     pos_cmd = float(cmd[0])
     vel_cmd = 0.0
     pos_out = np.empty_like(cmd)
@@ -293,11 +269,8 @@ def load_shaping_limits(csv_path: str):
 def effective_control(csv_path: str, t, cmd, input_src: str):
     """モデルに与える実効 ctrl 列を作る。
 
-    - input=measured: record_*_ext.csv の実測トルク
-    - それ以外: meta の accel_limit > 0 なら firmware の台形プロファイルを再現し、
-      kd 項の速度 FF を等価な位置オフセットに畳み込む:
-        τ = kp(pos_ref−q) + kd(vel_ref−dq) = kp(ctrl−q) − kd·dq,
-        ctrl = pos_ref + (kd/kp)·vel_ref   (kp,kd は同率スケールなので比は固定)
+    input=measured なら実測トルク。それ以外で meta の accel_limit > 0 なら、台形プロファイルを再現して
+    ctrl = pos_ref + (kd/kp)·vel_ref にする (式の出どころは sysid_fit.md)。
     """
     if input_src == "measured":
         ext = np.loadtxt(csv_path.replace(".csv", "_ext.csv"), delimiter=",", skiprows=1)
@@ -335,9 +308,7 @@ def build_model_sequences(csv_path: str, model_path: str,
     sensor_cols = [q, dq]
     sensor_names = ["jpos_wheel", "jvel_wheel"]
     if tau_sensor:
-        # 実測トルクを第3センサ (actuatorfrc) として残差に追加。閉ループロールアウトの
-        # まま力も照合するので、飽和なし線形データのスケール縮退 (ゲイン/慣性/摩擦の
-        # 同率スケール不定) が解ける。開ループ再生 (--input measured) と違い well-posed。
+        # 実測トルクを第3センサ (actuatorfrc) として残差に追加 (sysid_fit.md「実測トルクの使い方」)
         ext_path = csv_path.replace(".csv", "_ext.csv")
         ext = np.loadtxt(ext_path, delimiter=",", skiprows=1)
         sensor_cols.append(ext[:, 1])

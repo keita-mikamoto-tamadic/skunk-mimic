@@ -1,10 +1,7 @@
 """MDP of pushing the blue box over the table to a target point with RSARM's tcp sphere (the scene and the env are in
 push_env_cfg.py).
 
-Success: the target point on the table lies inside the box's bottom face (whichever face is down, any yaw) while
-the box rests there. Failure, ending the episode with a penalty: a robot link touching the table, two
-non-adjacent robot links touching (self collision), or the box falling off the table. Shaping follows the lift and
-place tasks: differences of potentials only (box to target, tcp to the push point), so hovering earns nothing.
+Success, failure and shaping: rsarm_sim.md「push の設計」.
 """
 
 from __future__ import annotations
@@ -70,10 +67,8 @@ SPAWN_REACH = (0.08, 0.25)
 SPAWN_MIN_TARGET_DISTANCE = 0.08
 CONTACT_THRESHOLD = 1.0  # [N]
 
-# contact sensors (scene name -> (link, filter prims under the env)). One sensor per link and kind: PhysX filters
-# contacts per single body, and a filter body with several shapes takes several columns, so kinds are not mixed in
-# one sensor. A000 has no collider; adjacent links touch at the joints, so only non-adjacent pairs count as self
-# collision.
+# contact sensors (scene name -> (link, filter prims under the env)): one sensor per link and kind; only
+# non-adjacent link pairs count as self collision (why: rsarm_sim.md「push の設計」)
 TABLE_COLLIDERS = ["Table/Cube", "Table/MeshInstance_405/Body1_collision"]
 # the PhysX variant's table: two static cuboids instead of the table USD (466 meshes per env took 60 GB of host
 # memory at 4096 envs): the front plate (3 cm thick, its top on the plate's) and the robot's mount post, as
@@ -235,10 +230,8 @@ DISTANCES = {
 
 
 def reset_box_on_table(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice | None, tries: int = 32) -> None:
-    """Place the box at random on the plate (SPAWN_* constraints, rejection sampled), any yaw, at rest.
-
-    An env whose every try fails (practically never) keeps the default position.
-    """
+    """Place the box at random on the plate (SPAWN_* constraints, rejection sampled), any yaw, at rest. An env whose
+    every try fails (practically never) keeps the default position."""
     ids = torch.arange(env.num_envs, device=env.device)
     if isinstance(env_ids, slice):  # the first reset passes a slice
         ids = ids[env_ids]

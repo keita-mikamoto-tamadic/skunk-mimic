@@ -1,8 +1,5 @@
-# 仮想 CAN (vcan0) を立ち上げるスクリプト
-# 実機 CAN が無い状態で FDCAN プロトコル / GUI サーバー の動作確認に使う
-#
-# vcan は CAN FD 対応 (MTU 72): can_frame / canfd_frame どちらも流せる
-# 物理ハードは不要、ローカルでループバックのみ
+# 仮想 CAN (vcan0) を立ち上げる。実機 CAN なしで FDCAN プロトコル / GUI サーバーの動作確認に使う。
+# vcan は CAN FD 対応 (MTU 72) で、can_frame / canfd_frame のどちらも流せる。ローカルのループバックのみ。
 
 # 0. vcan カーネルモジュールをロード
 sudo modprobe vcan

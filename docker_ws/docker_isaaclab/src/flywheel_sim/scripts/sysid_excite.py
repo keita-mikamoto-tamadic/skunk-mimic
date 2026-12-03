@@ -1,12 +1,6 @@
 """Write a wheel position-target excitation for system identification (CSV: t [s], q_cmd [rad]).
 
-For the motor driver's position loop (kp 30 N m/rad, kd 0.2 N m s/rad, 10 kHz) with the base held fixed: a few small steps
-(broadband), then a logarithmic chirp whose amplitude shrinks as 1/f so the wheel speed stays below ``--speed``
-(the no-load speed is 30 rad/s). Around the loop's resonance (42 Hz, damping ratio 0.88 for the bare wheel; lower
-and less damped with armature) the response shows the wheel inertia plus armature; slow parts show friction.
-Zero-order held at ``--rate``.
-
-    python sysid_excite.py [--out excite.csv] [--rate 100] [--f0 0.5] [--f1 30] [--duration 20]
+What the excitation consists of, and usage: flywheel_sim.md「スクリプト」.
 """
 
 import argparse

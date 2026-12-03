@@ -1,15 +1,12 @@
 """カメラ画像を dora で受け渡すときの約束事 (カメラの種類によらない)。
 
-画像は生の画素列を 1 次元の Arrow 配列で送り、形と内部パラメータは dora の metadata に載せる
-(制御系の構造体と違って大きさが設定で変わるので、src/data_format の固定長構造体にはしない)。
+画素列は 1 次元の Arrow 配列で送り、形と内部パラメータは dora の metadata に載せる (大きさが設定で変わるので、
+src/data_format の固定長構造体にはしない)。metadata のキー:
 
     encoding    "bgr8" (H×W×3, uint8) / "z16" (H×W, uint16。depth_scale を掛けると m)
     width, height
     fx, fy, cx, cy, distortion   その画像の内部パラメータ (OpenCV 流儀。distortion は 5 係数)
     depth_scale                  z16 のときだけ。1 カウントあたりの m
-
-送る側: send_image(node, "image", bgr, "bgr8", intrinsics)
-受ける側: img, meta = decode_image(event);  K = intrinsics_of(meta)
 """
 
 import numpy as np

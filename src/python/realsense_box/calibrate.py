@@ -1,19 +1,8 @@
 """RealSense の外部パラメータ (カメラ → ロボット基底) を、机上の既知点にキューブを置いて求める。
 
-    cd src/python && .venv/bin/python realsense_box/calibrate.py
+    cd src/python && .venv/bin/python realsense_box/calibrate.py [--check]
 
-サーボ ON は不要 (ロボットは動かさない)。机にタグは貼らない。カメラを直接開くので、
-realsense_camera ノードを含む dataflow は止めておく (RealSense は同時に 1 プロセスからしか開けない)。
-手順: キャリブ点 (robot_config の device.camera.calib_points の CSV。キューブ中心を机に投影した点の
-ロボット基底座標) に順にキューブを置いて Enter。置く向き・上にする面は自由 — 並進と水平面内の
-向きは点どうしの位置関係から、傾きは「机に平らに置いたキューブの鉛直軸」から決まる。
-結果は device.camera.extrinsic の JSON に書き、realsense_box ノードが次回起動時に読む。
-
-確認の目安: 再投影誤差が 1 px 前後。大きいときは置き位置か、タグ寸法 (印刷スケール) を疑う。
-キャリブ点は一直線に並ばないよう 3 点以上あると、机全体で精度が揃う (2 点だとその線から
-離れた場所で誤差が増える)。--check で、キャリブ後に置いたキューブの基底座標を表示する。
-
-画像を見ながら行うなら dataflow 版 (calibrate_node.py + dataflow_realsense_calib.yaml)。
+カメラを直接開くので、realsense_camera を含む dataflow は止めておく。手順と確認の目安は realsense_box.md「キャリブ」。
 """
 
 import argparse

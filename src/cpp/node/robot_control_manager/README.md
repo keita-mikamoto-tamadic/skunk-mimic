@@ -64,6 +64,8 @@ RCM が指令を作っている間のゲインは `gain_command` 入力 (AxisGai
 - RUN でパススルー中は `run_command` のゲインが出るので効かない (拒否表示も立てない)。
   RUN 中にゲインを変えたいときは `run_command` を出すノードが変える。同じ設定を両方に配ればよい。
 - 値は 0 以上 2.0 以下。NaN のフィールドは変えない。範囲外の値を含むフレームは全体を受け付けない。
+  上限 2.0 は、以前 `rsarm_controller` が GUI からの設定に掛けていた上限と同じ値。対象は RCM が自分で作る指令の
+  ゲインだけで、`run_command` のゲインには掛けない (mimic の車輪は `kv_scale` 20 を使う)。
 - 変えても位置指令は動かない。
 
 ## RUN — 外部からの制御注入
@@ -122,11 +124,12 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 ## 安全機構
 
 1. **フォルト検出** — `robot_config` の `protocol` で判定を選ぶ (`lib/fault_evaluator.hpp`)。
-   moteus: フォルトコード 32–48 と通信途絶 (255) で OFF、警告 (96–103) は継続。
-   foctive: alarm が 0 以外なら OFF。
+   moteus: フォルトコード 32–48 と、DCM が立てる通信途絶 (255) で OFF。警告 (96–103: 速度・電流リミットへの到達など) は継続。
+   foctive: `AxisAct.fault` は FOCTIVE の alarm バイトの生の値で、0 以外はすべて OFF (255 の通信途絶も含む)。
+   警告として流してよいコードの定義が無いので区別しない。
 2. **Limit クランプ** — 上記のとおり。
 3. **ウォッチドッグ** — `watchdog` タイマ入力を配線すると、その周期で `motor_status` の到着を確かめ、
-   途絶えていたら SERVO_OFF にする。配線は任意 (`dataflow_mimic.yaml` は配線していない。YAML のコメント参照)。
+   途絶えていたら SERVO_OFF にする。配線は任意 (`dataflow_mimic.yaml` は配線していない。理由は `dora_dataflow/dataflow_mimic.md`「RCM の watchdog 入力をつながない」)。
 4. **`run_command` の途絶** — `run_command_timeout` (既定は無効)。
 5. **入力サイズの確認** — `motor_status` / `run_command` / `ff_torque` / `gain_command` は軸数ぶんのサイズと一致しなければ捨てる
    (軸数の違う相手と繋がったときに、ゼロ埋めの値で動かないように)。
@@ -138,7 +141,7 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 
 **トルクリミット** (`|torque| >= torque_limit` が 100 tick 連続) は現状、発生の記録 (`rcm_status.trip_mask`) が主で、
 止め方は未決。既定方式では STOP / READY 中だけ該当軸を OFF にする (RUN 中は `run_command` が指令を上書きするので
-止まらない)。`fixed_motor_state` 指定時はどの状態でも OFF にしない。
+止まらない)。`fixed_motor_state` 指定時はどの状態でも OFF にしない (アームの 1 軸だけを脱力させないため)。
 
 ## robot_config のキー (RCM が使うもの)
 
@@ -186,7 +189,9 @@ config は種類ごとの区画に区切ってあり、RCM 専用の区画は無
 | `flags` | `rcm_flag`: パススルー中 / `ff_torque` が届いている / 直近の `run_command` を通さなかった / 保持位置を待っている / 直近の `gain_command` を受け付けなかった |
 
 `ff_torque` を出すノードは、RCM の `motor_commands` の指令位置から計算する (サーボ OFF の間は実測位置から)。
-RCM は ±`torque_limit` でクランプし、途絶えたら最後の値を使い続ける (止まって保持している間はそれが正しい値)。
+RCM は ±`torque_limit` でクランプする。0.1 秒届かなければ途絶とみなし、`rcm_status.flags` の「届いている」を落とすが、
+値は最後のものを使い続ける。止まって保持している間はそれが正しい値で、0 に戻したり減衰させたりすると、
+トルクの段差やずり落ちになる。
 RUN でパススルー中は足さない (`run_command` が自分で `ref_val_2` を持つ)。
 
 ## 起動シーケンス
@@ -197,6 +202,24 @@ RUN でパススルー中は足さない (`run_command` が自分で `ref_val_2`
    (`motor_status` を一度も受けていない、またはフォルト中なら受理しない)。
 3. READY → 移動完了 (`rcm_status.ready_done`) → RUN。
 4. RUN: コントローラは `state_status` で RUN を知り、`run_command` を出し始める。
+
+## 実装上の決めごと (`main.cpp`)
+
+- **RT 化しない。** `SCHED_FIFO` にする案は試して戻した。RCM 自身の処理時間 (proc) は安定するが、`motor_status` の
+  配送待ち (wait、4〜7 ms) は縮まず、制御の遅れは変わらない。一方で、RT 優先度が daemon の配送スレッドを追い出し、
+  CAN 周期の側を遅らせる要因にしかならなかった (`docs/rt_meas.md` §2)。
+- **`Step()` に渡す dt は実時間。** 前の `motor_status` からの経過時間を渡し、DCM の tick (mimic 3 ms / rsarm 2 ms) を
+  仮定しない。READY の所要時間が tick によらず `interpolation_time` になるのはこのため。
+  配送が詰まって間が空いても、1 回に進む量は 20 ms まで (指令の飛びを防ぐ)。
+- **`state_status` は変化時 + `motor_status` 33 件ごと** (3 ms 周期で約 10 Hz)。毎回 (333 Hz) 送ると、WiFi 越しの購読者
+  (`robot_web_gui`) への転送が daemon を詰まらせ、`motor_status` に 30 ms を超える穴が開いてウォッチドッグが
+  誤って働く (実測で最大 48 ms)。
+- **`rcm_status` は中身が変わったとき + 50 ms ごと。** READY の進捗 (`progress`) は毎 tick 変わるので、変化の判定からは
+  外している (毎 tick 送ると `state_status` と同じ理由で daemon が詰まる)。`state_command` と `gain_command` を受けた
+  直後にも判定するので、受理・拒否の結果はすぐ出る。
+- **サイズの合わない入力**を捨てたログは、初回と 1000 件ごとに出す。
+- **`motor_status rx:` のログ** (1 秒ごと) は、配送の遅れを見るための診断。件数と gap / proc / wait / transit の
+  定義と読み方は `docs/rt_meas.md` §1-1。
 
 ## ビルドとテスト
 
@@ -217,6 +240,11 @@ cd src/cpp && mkdir -p build && cd build && cmake .. && make
 - **rsarm (`fixed_motor_state` 指定)**: `rsarm_v0.json` で保持位置の固定、最小ジャーク READY、`run_command` の検証、
   `ff_torque`、途絶タイムアウトなどを個別に確かめる。
 - **`gain_command`**: 両方の方式で、受け付ける状態・範囲・既定値に戻るタイミングを確かめる。
+
+`motor_commands` の記録 (`testdata/*.golden.txt`) は差分形式で、1 行が 1 イベント。`motor_commands` を出したイベントは、
+直前に出したフレームから変わったフィールドだけを `a<軸>.<フィールド>=<値>` で並べる。フィールドの略号は
+`ms` = motor_state、`ref` = ref_val、`r1` = ref_val_1、`r2` = ref_val_2、`kp` = kp_scale、`kv` = kv_scale、
+`vl` = velocity_limit、`al` = accel_limit、`tl` = torque_limit。
 
 クラスが通らない部分 (`main.cpp` の dora 接続) は、MuJoCo のヘッドレス実行 (`.claude/memory/mujoco_headless_test.md`) や
 `transport: dummy` の config で確かめる。

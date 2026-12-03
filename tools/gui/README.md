@@ -13,7 +13,7 @@ mimic でも、`device_control_manager/motor_status` を出している相手な
 dora topic echo -d <df> device_control_manager/motor_status --format json
             │   {"data":[<AxisAct 48B>...], ...}   ← dora が envelope を解いて生バイトを渡す
             ▼
-web_monitor.py ── AxisAct デコード(lib.data_format) ──HTTP/SSE(:8765)──> web_monitor.html
+web_monitor.py ── AxisAct デコード(lib.axis_data_format) ──HTTP/SSE(:8765)──> web_monitor.html
 ```
 
 - **dataflow 非依存**: `dora topic echo` でトピックを購読するだけ。`dora node add` も
@@ -22,10 +22,11 @@ web_monitor.py ── AxisAct デコード(lib.data_format) ──HTTP/SSE(:8765
 - **どこでも動く**: `dora topic echo` は coordinator に WebSocket で繋ぐので、PC からでも
   robot からでも実行できる。`DORA_COORDINATOR_ADDR` で robot を指すだけ。
 - **デコードは dora 任せ**: 受け取る `data` は AxisAct の生バイト。こちらは
-  `lib.data_format` (正本) で unpack するだけ。bincode/Arrow には触らない。
+  `lib.axis_data_format` (`axis_data.json` から生成。`struct` だけで動く) で unpack するだけ。
+  bincode/Arrow には触らない。
 - **唯一の前提**: 監視したい dataflow に `_unstable_debug.enable_debug_inspection: true`。
   これはトピック inspection 一般に必要なフラグで、monitor 固有の依存ではない。
-  (`dataflow_mimic.yaml` / `dataflow_flywheel_sysid.yaml` には既に設定済み。foctive_control は GUI 自身がモニタを持つため未設定。)
+  (`dataflow_realsense_calib.yaml` 以外の dataflow には設定済み。)
 
 ## 依存
 

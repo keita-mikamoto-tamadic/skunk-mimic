@@ -44,17 +44,8 @@ size_t MoteusConverter::BuildCommandFrame(
     cmd.stop_position = std::numeric_limits<double>::quiet_NaN();
     cmd.watchdog_timeout = std::numeric_limits<double>::quiet_NaN();
     
-    // Format = 「どのレジスタを実際にフレームへ載せるか」。既定は position と
-    // velocity 以外すべて kIgnore = 送らない。moteus 側のコマンドレジスタは
-    // sticky (前回書いた値が残る) なので、送らない = 「既定値になる」ではなく
-    // 「前回値のまま」。つまり cmd に代入しただけで fmt を指定しないと、
-    //   * RCM が計算した velocity/accel/torque limit が一切効かない
-    //   * TORQUE で書いた feedforward_torque が POSITION に戻っても残る
-    // という状態になる。cmd に値を入れるものは必ずここで解像度を指定する。
-    //
-    // stop_position / watchdog_timeout はどのモードでも NaN のまま = 一度も
-    // 書いていないので、送らなくても servo 既定と同じ。フレームを短く保つため
-    // kIgnore のままにしている (watchdog は servo.default_timeout_s = 100ms)。
+    // Format = どのレジスタをフレームに載せるか。載せないレジスタは moteus 側で前回値のまま (sticky)
+    // なので、cmd に値を入れるものは必ずここで解像度を指定する (moteus_converter.md「Format」)
     moteus::PositionMode::Format fmt;
     fmt.feedforward_torque = moteus::Resolution::kFloat;
     fmt.kp_scale           = moteus::Resolution::kFloat;  // kp=0 を正確に送るため float

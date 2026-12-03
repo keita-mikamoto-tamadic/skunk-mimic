@@ -4,25 +4,10 @@
 #include "../../lib/shm_data_format.hpp"
 #include "../../lib/robot_config.hpp"
 
-// ステートマシン + 安全ゲート (dora 非依存)。main.cpp がイベントを渡し、
-// GetCommands() を motor_commands として送る。robot_control_manager_test.cpp が
-// 同じ順序で駆動して出力を確かめる。
-//
-// RCM が自分で指令を作る場面 (STOP の保持・READY の初期姿勢移動) の作り方は 2 通りで、
-// robot_config の fixed_motor_state で決まる:
-//
-//   未指定 (モータ側プロファイル。mimic / moteus)
-//     STOP  = MotorState::STOP (ドライバの保持)
-//     READY = POSITION で initial_position へ線形補間 (速度・加速度はモータが limit で整える)
-//     RUN   = run_command をそのまま通す (MotorState は問わない)
-//
-//   指定あり (RCM が軌道を持つ。rsarm / FOCTIVE の PURE_IMPEDANCE)
-//     STOP  = 入った瞬間の位置をその MotorState で保持 (OFF から: 実測、READY / RUN から: 直前の指令)
-//     READY = 最小ジャーク軌道 (ref_val_1 に軌道の速度)
-//     RUN   = その MotorState の run_command だけを通す。関節の機械リミットでクランプ
-//     STOP・READY・RUN で run_command が届くまでの間は ff_torque 入力を ref_val_2 に入れる
-//
-// どちらも RUN の中身 (制御則) は持たない。外のノードが run_command で入れる。
+// ステートマシン + 安全ゲート (dora 非依存)。main.cpp がイベントを渡し、GetCommands() を
+// motor_commands として送る。robot_control_manager_test.cpp が同じ順序で駆動して確かめる。
+// RCM が自分で作る指令 (STOP の保持・READY の移動) の作り方は fixed_motor_state の有無で 2 通り
+// (README.md「ステートマシン」)。RUN の中身 (制御則) は持たず、外のノードが run_command で入れる
 class RobotControlManager {
 public:
     RobotControlManager();
@@ -103,10 +88,8 @@ private:
     // 前回の OnWatchdog() 以降に motor_status を受けたか
     bool status_since_watchdog_;
 
-    // RCM が指令を作る間のゲインの設定値。既定値は config の kp_scale / kd_scale
-    // (READY で補間しない軸は ready_hold の値)。gain_command が上書きする。
-    //   SERVO_ON: 既定値に戻す / READY に入る: 既定値に戻す /
-    //   READY・RUN から STOP: そのとき出していたゲインを引き継ぐ (硬さが跳ねない)
+    // RCM が指令を作る間のゲインの設定値 (既定値は config、gain_command が上書きする)。
+    // 既定値に戻る・引き継ぐタイミングは README.md「ゲイン」
     std::vector<double> kp_set_;
     std::vector<double> kd_set_;
     bool gain_command_rejected_ = false;  // 直近に届いた gain_command を受け付けなかった

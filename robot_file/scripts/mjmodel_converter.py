@@ -158,11 +158,7 @@ def parse_fusion_csv(path: Path) -> MassProps:
 
 
 def check_parallel_axis(mp: MassProps, tol: float = 0.02) -> list[str]:
-    """'at Origin' が 'at CoM' + 平行軸の定理 と一致するか。
-
-    一致すれば (a) 読み取りが正しい、(b) 非対角成分が「テンソル成分」規約 (I_xy = -∫xy dm)
-    であることが同時に確認できる (積の規約なら符号が逆になって一致しない)。
-    """
+    """'at Origin' が 'at CoM' + 平行軸の定理 と一致するか (読み取りと、非対角成分の規約 I_xy = -∫xy dm の確認)。"""
     if mp.inertia_origin is None:
         return [f"{mp.part}: no 'at Origin' block, parallel-axis check skipped"]
     m = mp.mass

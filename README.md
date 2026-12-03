@@ -213,7 +213,7 @@ cd src/python && uv run dualsense_input/dualsense_input.py   # パッド未接�
   左スティック = 前後/旋回、右スティック上下 = 重心高さ (倒立点を変えない姿勢 IK)。
   ボタン番号は HID ドライバ差 (hid-generic / hid_playstation) を自動吸収する。
 - ビューアのカメラは base_link を追従 (`MUJOCO_TRACK=0` で解除)。
-- パッドが無い場合は `dataflow_mimic_sim.yaml` のコメントに従い `robot_web_gui` 等に切り替える。
+- パッドが無い場合は `dora_dataflow/dataflow_mimic.md`「操作入力の切り替え」に従い `robot_web_gui` に切り替える。
 
 ## 実機 (mimic_v2_5)
 

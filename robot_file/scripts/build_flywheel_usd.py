@@ -1,13 +1,6 @@
 """Build the flywheel robot USD (robot_file/fly_wheel/flywheel.usd) from the part USDs. Run once after parts change.
 
-Also writes flywheel_fixed.usd: the same robot with the base fixed to the world, for the wheel's identification.
-
-Two bodies whose part origins coincide: base (free, it stands on the tip of its foot) and wheel, joined at that
-origin by the revolute joint ``wheel`` about X. Parts (mesh/, mm, Z up) are referenced as they are, collision
-included, through one layer each (parts/<part>.usd) with the colliders split into visual + guide copies and
-instanced (sim_base.usd_build). The base collider, a triangle mesh in the export, is made its convex hull: a moving
-body needs a convex collider, and against the floor the hull is exact (with enough hull vertices, see below). The
-CSVs give the mass properties.
+Also writes flywheel_fixed.usd (the base fixed to the world). Design notes: README.md, "Isaac Lab 用の USD / URDF".
 
     python build_flywheel_usd.py [--dir /workspace/robot_file/fly_wheel]
 """

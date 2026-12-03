@@ -19,7 +19,7 @@ Isaac Lab の venv (numpy 2.5 / pandas 3.0) に入れると Isaac Lab 側が壊�
 | 実行 (シム) | `rsarm_sim` の `scripts/il_play.py` | 同じ通信形式・同じタスク定義 |
 
 タスクの定義・デモのファイルの形式・通信形式は `src/python/lib/il/` に 1 つだけあり、ロボット側のノード、
-このワークスペース、Isaac Lab のコンテナの 3 つが同じものを import する (中身の説明は各ファイルの冒頭)。
+このワークスペース、Isaac Lab のコンテナの 3 つが同じものを import する (中身の説明は `src/python/lib/il/il.md`)。
 ここに残っているのは LeRobot に固有のもの: データセットへの変換、学習、方策の読み込み (`policy.py`)、配信。
 
 `cd src/python && .venv/bin/python -m lib.il.selftest` で共有部分の自己テストが走る (データ不要)。
@@ -34,7 +34,8 @@ cd lerobot_ws && uv sync      # torch を含む (約 6 GB)
 
 ```bash
 cd lerobot_ws
-# 1. デモ → LeRobot データセット (datasets/<run 名>/)。引数は run フォルダかデモのファイル (rsarm_sim からの相対パス)
+# 1. デモ → LeRobot データセット (datasets/<run 名>/)。引数は run フォルダかデモのファイル
+#    (rsarm_sim か、ここからの相対パス)。終わると学習のコマンドを表示する
 uv run convert_demos.py data/demos/run_20261123_181150
 # 2. 学習 (outputs/<run 名>_dp/。20000 ステップで約 30 分 / RTX 3080)
 ./train_diffusion.bash run_20261123_181150
@@ -92,6 +93,23 @@ uv run policy_server.py outputs/champ/push80_img_dp
 - 操作者が途中で止まっているステップは捨てていない。エピソードは 1 本の時系列なので、間を抜くと誰も実演して
   いない動きがチャンクにできるため。
 
+### `demos.json` — 方策に付く札
+
+`convert_demos.py` がデータセットの隣 (`datasets/<名前>/demos.json`) に書く。方策を読むとき (`policy.py`) は
+これを一緒に読み、方策サーバーが接続してきた相手にそのまま伝える。そのため、下流は「どの方策と話しているか」を
+知らなくてよい。データセットを残さない方策 (`outputs/champ/`) には、この札を方策のフォルダの隣にコピーしておく。
+
+| キー | 中身 |
+|---|---|
+| `task` | タスクの名前 (`lib.il.tasks`) |
+| `state_terms` / `env_terms` | `observation.state` / `observation.environment_state` に入れた観測の項 |
+| `action` | 行動の成分の名前 |
+| `image` | 画像版のとき `{"width", "height", "source"}` (`source` = 収録ノードが画像を保存した大きさ)。それ以外は null |
+| `episodes` | エピソードごとの元のデモ (`demo` = 参照) とフレーム数 |
+| `train` / `val` | 学習に使うエピソード / 取り置いたエピソードの番号 |
+
+`task` / `state_terms` / `action` の無い古い札は、push・関節ありの 18 次元・`goal_x`, `goal_y` として読む。
+
 ## 箱の位置の代わりにカメラ画像を使う
 
 `convert_demos.py` に `--image 320x180` を付けると、箱の推定位置 (`observation.environment_state`) の代わりに、
@@ -112,7 +130,7 @@ uv run policy_server.py outputs/push80_img_dp
 
 - 画像は 30 Hz、ステップは 50 Hz。各ステップには、その時刻までに届いた最新の画像を入れる (同じ画像が続くことがある)。
 - 動画ではなく画像のまま保存する (80 デモで 1.8 GB)。動画の圧縮を挟むと、学習した画像と実行時にカメラから来る
-  画像が違ってしまうため。
+  画像が違ってしまうため。学習中に任意のフレームをすぐ読めるようにするためでもある。
 - 実行時の縮小 (`rsarm_policy`) は変換と同じ関数 (`lib.il.image.scale_image`) を通す。
 - **シムでは動かせない。** `il_play.py` と `dataflow_rsarm_policy_isaac.yaml` は箱の位置を渡すだけで、カメラ画像が
   無い。確認できるのは `eval_offline.py` (取り置いたデモでの誤差) と実機だけ。
@@ -120,16 +138,39 @@ uv run policy_server.py outputs/push80_img_dp
 
 ## 学習の設定
 
-`train_diffusion.bash` の冒頭に、LeRobot の既定から変えている点と理由を書いてある。知らないと踏むのは 1 つ:
-**LeRobot の Diffusion Policy は既定で `observation.environment_state` を正規化しない** (正規化の対応表に
-`ENV` が無い)。箱の位置がメートルのまま入るので、対応表に `ENV` を足している。
+```bash
+./train_diffusion.bash run_20261123_181150                         # → outputs/run_20261123_181150_dp/
+./train_diffusion.bash run_20261123_181150 dp_long --steps=60000   # 出力名と lerobot-train の追加引数
+```
+
+- 学習に使うのは `datasets/<名前>/demos.json` の `train` のエピソードだけ (取り置いたものは `eval_offline.py` が使う)。
+- 出力先が既にあると `lerobot-train` が止まる。
+- 下の設定は `train_diffusion.bash` が固定している。後ろに同じ引数を足せば上書きできる。
+
+| 設定 | 理由 |
+|---|---|
+| `normalization_mapping` に `ENV` を足す | **LeRobot の Diffusion Policy は既定で `observation.environment_state` を正規化しない** (正規化の対応表に `ENV` が無い)。そのままだと箱の位置がメートルのまま入る |
+| `horizon` 24 / `n_action_steps` 8 | 50 Hz で 0.48 秒先まで出し、0.16 秒ごとに出し直す。`horizon` は 8 の倍数で、`eval_offline.py` が見る 20 ステップ先を含む長さ |
+| `down_dims` [256, 512, 1024] | 低次元入力向けの小さい U-Net (既定は画像向けで、この 4 倍) |
+| DDIM 10 ステップ | 推論を 50 Hz の実行に間に合わせる (学習は DDPM と同じ) |
+| `ema.type=warmup` | 重みの移動平均。`pretrained_model_ema/` に出る。評価はこちらを使う |
+
+画像のデータセット (`convert_demos.py --image`) のときは、次も足す。
+
+| 設定 | 理由 |
+|---|---|
+| `crop_shape` | 画像の 15/16 を切り出す (学習中はランダムな位置、実行時は中央)。カメラのわずかなずれに強くする。ゴール付近の箱が画像の端にあるので、切りすぎない |
+| `batch_size` 64 / `steps` 40000 | 画像は 1 ステップが重い。バッチを小さくして回数を増やす |
+| `use_amp` / `num_workers` 8 | 半精度で計算し、画像の読み込みを 8 プロセスで行う |
+
+画像の特徴抽出は LeRobot の既定のまま (ImageNet で学習済みの ResNet18。初回に重みをダウンロードする)。
 
 方策の種類は Diffusion Policy だけ (`policy.py` の読み込みと `train_diffusion.bash` はそれ専用)。
 
 ## 実機で動かす
 
 `dora_dataflow/dataflow_rsarm_policy.yaml` (= `dataflow_rsarm.yaml` + `src/python/rsarm_policy`)。起動の順番は
-YAML の先頭に書いてある。方策サーバーは上の手順 3 と同じものを使う。
+`dora_dataflow/dataflow_rsarm.md`「方策」に書いてある。方策サーバーは上の手順 3 と同じものを使う。
 
 ```bash
 uv run policy_server.py outputs/champ/push80_img_dp             # 端末 A
@@ -166,14 +207,26 @@ LeRobot は Isaac Lab の venv に入らないので、方策は `policy_server.
 「直近の観測 → 次の 8 ステップ (要求に `steps` があればその数) の行動」を返すだけで状態を持たない。どの環境が
 チャンクの何歩目かはクライアントが持つので、環境ごとにリセットの時刻がずれていてよい。
 
+サーバーが相手にするクライアントは同時に 1 つ。切れたら次の接続を待ち、Ctrl-C まで動き続ける。
+待ち受けるのは既定で 127.0.0.1 だけ (`--host` で変える)。Isaac Lab のコンテナはホストのネットワークを
+共有しているので、これで届く。
+
 ## 取り置いたデモでの誤差 (補助)
 
 `convert_demos.py --val-every N` で取り置いたデモがあるときは、`eval_offline.py <出力フォルダ>` で予測の誤差を
-見られる: 予測した目標とデモの目標の距離 [mm] (次のステップ / 20 ステップ先)。全ステップと、操作者が途中で
+見られる: 予測した目標とデモの目標の距離 [mm] (次のステップ / 20 ステップ = 0.4 秒先)。全ステップと、操作者が途中で
 止まっているステップを除いたものの 2 列を出す。
 
-Diffusion Policy は「ありそうな続き」の 1 つを引くので、1 回引いたときの平均誤差と、8 回引いたうち最も近い
-ものの誤差の 2 つを出す。右からも左からも押せるような場面では、平均誤差が大きくても方策は正しいことがある。
+```bash
+uv run eval_offline.py outputs/run_20261123_181150_dp40                      # 最後のチェックポイント
+uv run eval_offline.py outputs/run_20261123_181150_dp40/checkpoints/005000   # チェックポイントを指定
+```
+
+EMA の重みがあればそちらを使う。
+
+Diffusion Policy は「ありそうな続き」の 1 つを引くので、1 回引いたときの平均誤差と、8 回 (`--samples`) 引いたうち
+最も近いものの誤差の 2 つを出す。最も近いものの誤差は、デモが実際にたどった続きが、方策の考える続きの中に
+入っているかを示す。右からも左からも押せるような場面では、平均誤差が大きくても方策は正しいことがある。
 実際の良し悪しは動かして成功率で比べる (上のシムでの採点)。
 
 ## タスクを足す・行動の成分を増やす

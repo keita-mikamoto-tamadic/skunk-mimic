@@ -1,20 +1,8 @@
 """A trained LeRobot policy as the rest of the pipeline uses it, and where this workspace finds the shared IL
 definitions (src/python/lib/il: the task, the demo files, the wire format).
 
-A policy comes with a card, ``demos.json``, written by convert_demos.py beside the dataset it was trained on (and
-copied beside a policy kept without its dataset, outputs/champ/): the task, what the policy reads (the observation
-terms that went into observation.state / observation.environment_state, the camera image's size), what it puts
-out (the action's components) and the demos behind the episodes. The policy server hands that to its clients, so
-nothing downstream has to know which policy it is talking to.
-
-The LeRobot dataset of a task (lib.il.task.Task has the terms):
-
-    observation.state               task.state_terms of the task's observation
-    observation.environment_state   task.env_terms, or, converted with ``--image``:
-    observation.images.cam    H x W x 3  the camera image the recorder saved, scaled down, RGB
-    action                          the task's action at the next step (absolute)
-
-LeRobot's Diffusion Policy only: the loading below and train_diffusion.bash are not general over policy types.
+A policy is read with its card, ``demos.json`` (README.md, "demos.json"), and the dataset's layout is in README.md
+("データの対応"). LeRobot's Diffusion Policy only.
 """
 
 import json
@@ -48,10 +36,9 @@ class Policy:
     """A trained diffusion policy with its normalization, its task and the demos it was trained on.
 
     ``chunk(obs)``: the task's observations (N, n_obs_steps, obs_dim), oldest first -> the actions of the next
-    ``steps`` steps (N, steps, len(action)). ``steps`` defaults to what the policy executes of a prediction
-    (n_action_steps); up to ``max_steps`` of it are there. A policy trained on images (``image`` is not None: its
-    width, height and the size the recorder saved the camera image at) also needs ``images``: the images of
-    those steps, (N, n_obs_steps, height, width, 3) uint8 RGB (lib.il.image.scale_image).
+    ``steps`` steps (N, steps, len(action)); ``steps`` defaults to n_action_steps, at most ``max_steps``. A policy
+    trained on images (``image`` is not None) also needs ``images``: those steps' images, (N, n_obs_steps, height,
+    width, 3) uint8 RGB (lib.il.image.scale_image).
     """
 
     def __init__(self, path: str, device: str):

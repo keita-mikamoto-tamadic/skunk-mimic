@@ -4,10 +4,8 @@
 #include <cstring>  // memcpy
 #include "axis_data_format.hpp"  // param_scalars:: (src/data_format/axis_data.json から生成)
 
-// FOCTIVE パラメータ定義。正本は src/data_format/axis_data.json の ParamScalars
-// (index = FOCTIVE の param_index、repr = float/uint32 の解釈)。ここは生成物を
-// Foctive の名前で使えるようにするだけ。ファームのパラメータが増減したら JSON を直して
-// python3 tools/gen_data_format.py で再生成する (このファイルは触らなくてよい)。
+// FOCTIVE パラメータ定義。正本は src/data_format/axis_data.json の ParamScalars で、ここは生成物を
+// Foctive の名前で使えるようにするだけ (ファームのパラメータが増減したら JSON を直して再生成する)
 namespace Foctive {
 
   // ファームの MotParam と同一レイアウト (index 順。LUT は index 8 の位置)。

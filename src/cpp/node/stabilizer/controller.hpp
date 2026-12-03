@@ -21,8 +21,6 @@ public:
     // run_command を計算して返す
     virtual std::vector<AxisRef> Compute(const RobotConfig& config) = 0;
 
-    // 走行指令 (オペレータ入力)。使わないコントローラは無視してよいよう
-    // デフォルト no-op (lqr は未対応のまま通る)。呼び出し側 (main) が
-    // 途絶時に 0 の DriveCommand を渡す — 実装側で staleness は見なくてよい。
+    // 走行指令。使わない制御則は実装しなくてよい。途絶時は main が 0 を渡す
     virtual void SetDriveCommand(const DriveCommand& /*cmd*/) {}
 };

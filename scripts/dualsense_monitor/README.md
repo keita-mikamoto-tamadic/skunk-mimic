@@ -14,6 +14,9 @@ DUALSENSE_DEV=/dev/input/js1 python3 scripts/dualsense_monitor/dualsense_monitor
 
 抜き差しに追従する。切断すると「再接続待ち」表示のまま待ち、挿し直すと復帰する。
 
+用途は 2 つ。コントローラが生きているか・どのボタンが効くかの確認と、未確定の割り当てを実測で埋めること
+(画面下部のイベントログに生の番号が出る)。
+
 ## 前提: このカーネルでは hid-playstation が無い
 
 JetPack 7.2.1 / L4T r39.2 の RT カーネル (`6.8.12-1021-rt-tegra`) は
@@ -76,6 +79,7 @@ PS 10 L3 11 R3 12、右スティック axis 3/4、L2/R2 axis 2/5、十字キー 
 `src/python/lib/dualsense_map.py` が sysfs のドライバ名 (`/sys/class/input/js0/device/device/driver`
 → `playstation` / `hid-generic`) と `JSIOCGBTNMAP` / `JSIOCGAXMAP` から {物理名 → 番号} を
 解決するので、どちらのドライバでも正しい名前で出る (画面 1 行目に driver/scheme 表示)。
+どのドライバが掴んでいるかは `readlink /sys/class/input/js0/device/device/driver` でも分かる。
 下の表は **hid-generic (ロボット) の番号**で、dualsense_map の generic 表の根拠。
 
 ### ボタン
@@ -91,6 +95,7 @@ PS 10 L3 11 R3 12、右スティック axis 3/4、L2/R2 axis 2/5、十字キー 
 
 `□ × ○ △` = `0 1 2 3` は HID レポートのビット 0〜3 の順そのまま。
 未確定分は本モニタ下部の「直近のイベント」に生の番号が出るので、押して埋められる。
+`dualsense_map` の generic 表は HID の usage の順 (L3 = 10、R3 = 11、PS = 12、タッチパッド = 13) で持っている。
 
 ### 軸
 

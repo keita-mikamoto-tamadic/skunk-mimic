@@ -1,24 +1,7 @@
 """realsense_calib — カメラのキャリブを dataflow 上で、画像を見ながら行う dora ノード (dynamic)。
 
-    realsense_camera ──image──▶ realsense_calib ──debug_image──▶ rerun_viewer
-        (端末で Enter)                          └─box_pose ───▶ rerun_viewer
-
-calibrate.py と同じ手順・同じ計算 (机上の既知点にキューブを順に置いて Enter)。違いは画像を
-realsense_camera から受けることと、検出の様子を重ね描きした画像を出すこと。置き位置や
-タグの見え方を Rerun で確かめながら進められる。計算が終わったらそのまま確認に移り、
-置いたキューブのロボット基底座標を端末・画像・box_pose に出し続ける。
-
-    dora start dora_dataflow/dataflow_realsense_calib.yaml
-    cd src/python && .venv/bin/python realsense_box/calibrate_node.py           # キャリブ → 確認
-    cd src/python && .venv/bin/python realsense_box/calibrate_node.py --check   # 保存済みの値で確認だけ
-
-ロボットは動かさない (この dataflow に DCM は居ない)。終了は Ctrl-C。
-
-重ね描きの見方:
-  緑の枠と番号   検出したタグ (番号は aprilcube のタグ ID)
-  黄の十字       キャリブ点 (計算後。画像上のその位置にキューブの底面中心が来るはず)
-  赤・緑の線     机上に下ろしたロボット基底の原点から X・Y 方向に 10 cm (計算後)
-  水色の枠       推定したキューブ (計算後。実物の稜線に重なっていれば合っている)
+calibrate.py と同じ手順・同じ計算で、検出を重ね描きした画像 (debug_image) と box_pose を出す。
+起動の仕方と重ね描きの見方は realsense_box.md「画像を見ながら行う」。
 """
 
 import argparse

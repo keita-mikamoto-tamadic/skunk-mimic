@@ -10,12 +10,7 @@
 #include <string>
 #include <vector>
 
-// dora ノード用 Arrow データ送受信ヘルパー関数群
-//
-// ZeroCopySend*: 既存メモリを Arrow バッファとしてラップして送信（コピーなし）
-// ForwardOutput: 受信した Arrow データをそのまま別出力に転送（コピーなし）
-// Send*:         構造体データを Arrow バッファにコピーして送信
-// Receive*:      Arrow バッファから構造体にコピーして受信
+// dora ノード用の Arrow 送受信ヘルパー。関数の一覧と落とし穴は dora_helpers.md
 
 // ---------------------------------------------------------------------------
 // ゼロコピー送信: 既存メモリを直接 Arrow バッファとして送信
@@ -59,16 +54,8 @@ void ZeroCopySendStruct(DoraNode& node, const char* output_id, const T& data)
         reinterpret_cast<uint8_t*>(&c_schema));
 }
 
-// ★使用禁止★ 受信した Arrow データをそのまま別出力に転送（パススルー）
-//
-// 「受信 event の FFI 配列を send_arrow_output に戻す」往復は dora C++ API の
-// 想定外の使い方で、rc1 (fd1f050b) では受信側に長さだけ正しい全ゼロが届く
-// (旧 DCM の IMU パススルーで実害。機構は未特定 —— #2149 で export が
-// copy → borrow になった影響が疑わしいが確定はしていない。rc.4 にも
-// この経路への修正コミットはない)。
-// dora の想定パターンは「受信 → 読み取り/コピー → 破棄」。パススルーが
-// 必要な場合は ReceiveStructArray で即コピーしてから
-// ZeroCopySendStruct(Array) で再送すること。
+// ★使用禁止★ 受信した Arrow データをそのまま別出力に転送する。受信側に全ゼロが届く
+// (dora_helpers.md「ForwardOutput は使わない」)。ReceiveStructArray でコピーしてから再送すること
 inline void ForwardOutput(DoraNode& node, const char* output_id,
                           struct ArrowArray* c_array,
                           struct ArrowSchema* c_schema)
@@ -181,9 +168,7 @@ std::vector<T> ReceiveStructArray(const std::shared_ptr<arrow::UInt8Array>& arr,
 }
 
 // UInt8Array から構造体配列を受信 (サイズ厳密一致)。一致しなければ nullopt。
-// ReceiveStructArray は長さが足りないとゼロ埋めの配列を返す (= 位置 0・fault 0 の
-// 実測や motor_state OFF の指令に見える) ので、安全に関わる入力ではこちらを使い、
-// 合わないメッセージは捨てる。軸数の違う config を読んだノード同士の誤配線も検出できる。
+// 安全に関わる入力ではこちらを使う (ReceiveStructArray は長さが足りないとゼロ埋めを返す)
 template<typename T>
 std::optional<std::vector<T>> ReceiveStructArrayExact(
     const std::shared_ptr<arrow::UInt8Array>& arr, size_t count)

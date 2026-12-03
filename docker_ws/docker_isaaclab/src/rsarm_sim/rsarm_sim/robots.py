@@ -1,10 +1,6 @@
 """Isaac Lab configs for RSARM and its table.
 
-Files are in robot_file/rsarm_v0 (mounted at /workspace/robot_file): the robot assembly rsarm.usd is built
-once by ``scripts/build_rsarm_usd.py`` from the part USDs; the table wrapper table.usd
-(mesh/table_assy.usd with its colliders split) is built by the same script.
-Joints: shoulder_pitch (Y), shoulder_roll (X), shoulder_yaw (Z), elbow_pitch (Y), each rotating about the
-child part origin.
+Where the USDs come from, and the joint axes: rsarm_sim.md「ロボットとテーブル」.
 """
 
 import os

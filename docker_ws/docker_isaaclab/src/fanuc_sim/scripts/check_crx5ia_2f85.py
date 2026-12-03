@@ -1,7 +1,6 @@
 """Check the CRX-5iA + 2F-85 assembly: the gripper rides on the flange, opens and closes, fingers stay parallel.
 
-    isaaclab -p /workspace/isaaclab_ws/src/fanuc_sim/scripts/check_crx5ia_2f85.py --engine physx
-    isaaclab -p /workspace/isaaclab_ws/src/fanuc_sim/scripts/check_crx5ia_2f85.py --engine newton_mjwarp
+Usage: fanuc_sim.md「スクリプト」.
 """
 
 import argparse

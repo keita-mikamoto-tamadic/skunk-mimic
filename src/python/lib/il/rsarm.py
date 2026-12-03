@@ -1,8 +1,6 @@
 """RSARM (4 軸アーム) のうち、観測の定義に含まれる部分: 関節の並び・既定姿勢・TCP の順運動学。
 
-学習済みの方策は、この値で作った観測を見ている。robot_config の initial_position や URDF を後で変えても、
-ここは学習に使ったデモを取ったときの値のままにする (変えるなら学習し直す)。いまの robot_config / URDF と
-食い違っていないかは selftest が知らせる。
+学習済みの方策はこの値で作った観測を見ている。robot_config / URDF を変えても、ここは変えない (il.md「RSARM の定数」)。
 """
 
 from __future__ import annotations

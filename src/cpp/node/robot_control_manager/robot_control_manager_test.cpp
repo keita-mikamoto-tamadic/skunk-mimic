@@ -1,16 +1,7 @@
-// RobotControlManager の特性テスト (dora / arrow 非依存)。
-//
-// main.cpp と同じ順序でクラスを駆動し、DCM へ出るはずの motor_commands を全フレーム記録して
-// testdata/<config>.golden.txt と突き合わせる。RCM を変更したときに「mimic の指令が
-// 変わっていないこと」を確かめるためのもの (変えるつもりの変更なら差分をレビューして記録を更新する)。
-//
-//   実行:      build/robot_control_manager_test
-//   記録更新:  build/robot_control_manager_test --update
-//
-// 記録は差分形式: 1 行 = 1 イベント。motor_commands を出したイベントは、直前に出した
-// フレームから変わったフィールドだけを "a<軸>.<フィールド>=<値>" で並べる。
-//   ms=motor_state ref=ref_val r1=ref_val_1 r2=ref_val_2 kp=kp_scale kv=kv_scale
-//   vl=velocity_limit al=accel_limit tl=torque_limit
+// RobotControlManager の特性テスト (dora / arrow 非依存)。main.cpp と同じ順序でクラスを駆動し、
+// 出力の motor_commands を全フレーム testdata/<config>.golden.txt と突き合わせる。
+//   実行: build/robot_control_manager_test    記録更新: build/robot_control_manager_test --update
+// 何を確かめるかと記録の形式は README.md「ビルドとテスト」
 #include "robot_control_manager.hpp"
 
 #include <cmath>

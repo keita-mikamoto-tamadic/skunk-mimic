@@ -13,17 +13,9 @@ from isaaclab_newton.envs.mdp.actions.newton_ik_actions import NewtonInverseKine
 
 
 class InterpolatedNewtonIKAction(NewtonInverseKinematicsAction):
-    """:class:`NewtonInverseKinematicsAction` (Newton IK, Levenberg-Marquardt on the GPU) for position objectives,
-    with the goal kept between policy steps and interpolated over each step's physics steps.
-
-    Goal: each policy step moves each pose objective's position goal by ``scale * clip(action, -1, 1)`` from where the
-    previous step's goal was, kept within ``max_goal_lead`` [m] of the measured point and inside the box
-    ``goal_min`` .. ``goal_max`` (root frame) if given. The base's relative mode
-    re-bases on the measured point instead, so at zero action the IK answer is the measured joints, the drives have
-    no error to hold against gravity and the arm sags (RSARM: 1.5 cm/s).
-    Interpolation: the base solves IK to the targets on every physics step (``apply_actions``); here each physics step
-    first writes the next point of the line from the previous goal into the targets the solver reads, so the joint
-    targets follow a straight tcp path instead of jumping. Rotation targets are not driven (use rotation_weight 0).
+    """:class:`NewtonInverseKinematicsAction` for position objectives, with the goal kept between policy steps and
+    interpolated over each step's physics steps. Rotation targets are not driven (use rotation_weight 0).
+    Details: sim_base.md「InterpolatedNewtonIKAction」.
     """
 
     def __init__(self, cfg, env):

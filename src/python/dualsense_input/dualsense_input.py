@@ -1,58 +1,7 @@
 """DualSense (PS5) で state_command を送る dora ノード。
 
-robot_web_gui と同じく RCM の状態機械を経由する (motor_commands は送らない)。
-入力トピックは持たない (出力のみ)。
-
-state_command (ボタン、イベント駆動) に加えて drive_command (左スティック → 前後/旋回、
-右スティック上下 → 姿勢 (重心高さ) の変化レート) を約 50Hz で送り続ける。drive_command は
-stabilizer の外側ループの目標ホイール速度と posture IK の目標高さに入る
-(詳細は command_data.json の doc)。
-
-## 設計上の約束
-
-**BT 接続をノードの起動条件にしない。** パッドが繋がっていなくても起動し、
-実行中に切れても落ちない。dynamic ノードは全 attach まで dataflow を開始バリアで
-待たせるため、ここで落ちると dataflow ごと止まる。
-
-**切断時、state_command は何も送らない** (RCM の状態を維持。勝手に SERVO_OFF /
-STOP を送らない)。**走行指令 (drive_command) は 0 に戻して送り続ける** — 倒しっぱなしの
-値が残ると暴走するため。プロセスごと死んだ場合はこれも送れないので、受け側
-(stabilizer) にも 300ms 途絶で 0 扱いの網がある。
-
-**送信はメインスレッドのみ。** パッドの読み取りは別スレッドでキューに積み、
-dora のイベントループ側で drain して送る (robot_web_gui と同じ方式)。
-
-## 割り当て (物理ボタン名。js の番号はドライバ依存なので書かない)
-
-  ○                     SERVO_ON              OFF のみ
-  △                     READY                 STOP のみ
-  □                     RUN                   READY + 補間完了のみ
-  ×                     STOP                  OFF 以外
-  L1+L3                 SERVO_OFF             常時 (緊急停止)
-  Create+Options        INIT_POSITION_RESET   OFF のみ (ストッパー押し当て後に!)
-  左スティック上下       drive_command.forward 上=前進。正規化 -1..1、デッドゾーン 0.05
-  左スティック左右       drive_command.yaw     右=右旋回。正規化 -1..1、デッドゾーン 0.05
-                        (前後は何 m/s か = kMaxDriveVel、旋回は何 rad/s か = kMaxYawWheelDiff、いずれも制御側)
-  右スティック上下       drive_command.height  上=重心を上げる。正規化レート -1..1、デッドゾーン 0.05
-                        (何 m/s になるかは制御側 kMaxComHeightVel。倒立点を変えずに hip/knee が動く)
-
-右の条件は RCM 側のガード (robot_control_manager.cpp の HandleStateCommand)。
-ここでは弾かずに送るだけで、通らなければ RCM が黙って無視する。
-
-同時押しは「両方が押されている状態で、後から押した方の押下イベント」で 1 回だけ
-発火する。同時押しに使うボタンは単押しに割り当てていないので誤爆しない。
-
-**ボタン番号はドライバで変わる** (ロボットの hid-generic: □0 ×1 ○2 △3 L1 4 L3 10、
-PC の hid_playstation: ×0 ○1 △2 □3 L1 4 L3 11)。番号をハードコードせず、接続のたびに
-lib/dualsense_map が sysfs のドライバ名 + JSIOCGBTNMAP から {物理名 → 番号} を解決する
-(接続ログに出る)。実測根拠は scripts/dualsense_monitor/README.md (hid-generic の番号)。
-
-## 使い方
-
-  cd src/python && uv run dualsense_input/dualsense_input.py
-
-  DUALSENSE_DEV      デバイス (既定 /dev/input/js0)
-  DUALSENSE_SCHEME   generic | playstation — ドライバ自動判定を上書き (通常不要)
+スティックからは drive_command を約 50 Hz で送る。パッドが無くても起動し、切れても落ちない。
+割り当て・設計上の約束・使い方は dualsense_input.md。
 """
 
 import os
@@ -85,11 +34,7 @@ LOOP_TIMEOUT = 0.02       # dora イベント待ち [s] = drain 周期 = drive_c
 AXIS_MAX = 32767
 STICK_DEADZONE = 0.05     # 正規化後のデッドゾーン
 
-# 割り当ては js のボタン番号ではなく物理ボタン名で書く。番号は掴んでいる HID ドライバで
-# 変わる (ロボットの hid-generic: □0 ×1 ○2 △3 L1 4 L3 10 / PC の hid_playstation:
-# ×0 ○1 △2 □3 L1 4 L3 11) ので、接続のたびに lib/dualsense_map が JSIOCGBTNMAP と
-# sysfs のドライバ名から {物理名 → 番号} を解決する。左スティックの軸番号も同様に引く。
-#
+# 割り当ては物理ボタン名で書く。js の番号はドライバで変わるので、接続のたびに lib/dualsense_map が解決する
 # 単押し: {物理名: (StateCommand, 表示名)}
 SINGLE = {
     dsm.CIRCLE:   (StateCommand.SERVO_ON, "SERVO_ON"),
@@ -121,12 +66,7 @@ def resolve_map(f, dev):
 
 
 def stick_to_norm(raw, invert=False):
-    """js の生値 (-32767..32767) → 正規化操作量 -1..1。
-
-    物理量へのスケールはここでは持たない (制御側 angle_pid の
-    kMaxDriveVel [m/s] / kMaxYawWheelDiff [rad/s] が正)。デッドゾーンは「切る」の
-    ではなく閾値分を引いて 0..1 に張り直す (閾値をまたいだ瞬間の段差をなくす)。
-    """
+    """js の生値 (-32767..32767) → 正規化操作量 -1..1。デッドゾーンは閾値分を引いて 0..1 に張り直す。"""
     x = (-raw if invert else raw) / AXIS_MAX
     x = max(-1.0, min(1.0, x))
     if abs(x) < STICK_DEADZONE:
@@ -139,11 +79,8 @@ def log(msg):
 
 
 def reader_thread(dev, out_q, drive, stop_ev):
-    """js0 を読んで、ボタン発火 (StateCommand, 名前) をキューに積み、
-    左スティックの値を drive["forward"] に反映する。
-
-    デバイスが無くても、途中で消えても、決して例外で抜けない。
-    """
+    """js0 を読んで、ボタン発火 (StateCommand, 名前) をキューに積み、スティックの値を drive に反映する。
+    デバイスが無くても、途中で消えても、決して例外で抜けない。"""
     f = None
     m = None                  # 接続中のボタン/軸マップ (lib/dualsense_map.DualSenseMap)
     pressed = set()           # 押下中の物理名
@@ -246,9 +183,7 @@ def main():
     log(f"  右スティック上下  -> drive_command.height  (上=重心を上げる, 正規化レート -1..1)")
     log(f"  (deadzone {STICK_DEADZONE}; 物理スケールは制御側 angle_pid が持つ)")
 
-    # `for event in node` (無期限 recv) ではなく timeout 付きで回す:
-    # daemon が先に落ちる等でイベントが二度と来なくなっても LOOP_TIMEOUT ごとに
-    # Python に制御が戻り、Ctrl-C が効く & キューを drain できる。
+    # timeout 付きで回す (イベントが来なくなっても Ctrl-C が効き、キューを drain できる)
     try:
         while True:
             event = node.next(timeout=LOOP_TIMEOUT)

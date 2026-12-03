@@ -1,16 +1,6 @@
 """AprilCube の検出とカメラ外部パラメータ (realsense_box.py / calibrate.py 共用)。
 
-検出は aprilcube (https://github.com/younghyopark/aprilcube): 見えている全面のタグ隅点を
-1 回の PnP にまとめて解き、立方体中心の 6 自由度をカメラ座標で返す (机のタグも depth も不要)。
-
-ただし 5 cm の立方体を 1 台のカメラで PnP すると、画面内の位置は 1 mm 以下で決まる一方、
-奥行きは距離の 1 % 程度 (0.8 m で 7〜9 mm) ずれる。そこで奥行きは PnP から取らず、
-「キューブは机の上に平らに置かれている」という拘束で決める:
-
-  - 実行時 (locate_on_table):  未知数を机上の (x, y, yaw) の 3 つに絞り、タグ隅点の再投影誤差を最小化
-  - キャリブ (solve_extrinsic): 既知点に置いた複数のキューブを 1 つの大きな既知物体とみなして
-                                カメラ姿勢を解く (物差しが 5 cm の立方体から点間距離になる)
-
+奥行きは PnP から取らず、「キューブは机の上に平らに置かれている」拘束で決める (realsense_box.md「推定の方法」)。
 座標系: カメラは OpenCV 流儀 (x 右, y 下, z 前方)。p_base = R_base_cam @ p_cam + t_base_cam。
 """
 
@@ -207,11 +197,8 @@ def locate_on_table(det: CubeDetector, obs: dict, R_bc, t_bc, z_center: float):
 
 
 def _up_axis_cam(obs, baselines) -> np.ndarray:
-    """机の法線 (基底 +z) のカメラ座標での向き (初期値用)。
-
-    机に平らに置いたキューブは必ずどれかの軸が鉛直なので、全観測に共通し、キャリブ点を結ぶ
-    線 (水平) に直交し、カメラ側を向く立方体軸がそれ。どの面を上にして置いてもよい。
-    """
+    """机の法線 (基底 +z) のカメラ座標での向き (初期値用)。全観測に共通し、キャリブ点を結ぶ線に直交し、
+    カメラ側を向く立方体軸を選ぶ。"""
     c_mean = np.mean([o["p_cam"] for o in obs], axis=0)
     best, best_score = None, 1e9
     R0 = obs[0]["R_cam_cube"]
@@ -246,10 +233,6 @@ def solve_extrinsic(det: CubeDetector, obs, table_points, edge: float) -> dict:
     obs:          各キャリブ点での観測 (CubeDetector.detect の戻り値。順序は table_points と同じ)
     table_points: [xyz [m], ...]  キューブ中心を机に投影した点 (ロボット基底)
     edge:         立方体の一辺 [m]
-
-    ① PnP の中心と机の法線から粗い初期値 (Kabsch)
-    ② 「各キューブは既知点の上に平らに置かれ、未知なのは机上の向きだけ」として、全タグ隅点の
-       再投影誤差をカメラ姿勢 6 + 各キューブの向きについて最小化
     """
     if len(obs) != len(table_points) or len(obs) < 2:
         raise ValueError("観測とキャリブ点は同数で 2 点以上必要")
@@ -259,7 +242,7 @@ def solve_extrinsic(det: CubeDetector, obs, table_points, edge: float) -> dict:
     pairs = [(i, j) for i in range(n_pts) for j in range(i + 1, n_pts)]
     n = _up_axis_cam(obs, [(c[j] - c[i]) / np.linalg.norm(c[j] - c[i]) for i, j in pairs])
 
-    # ① 初期値
+    # ① PnP の中心と机の法線から粗い初期値 (Kabsch)
     c0, b0 = c.mean(axis=0), b.mean(axis=0)
     w = max(np.linalg.norm(b[j] - b[i]) for i, j in pairs)
     U, _, Vt = np.linalg.svd(np.vstack([c - c0, w * n]).T @ np.vstack([b - b0, [0.0, 0.0, w]]))

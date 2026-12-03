@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
 """robot 側 CUI データビューア (dataflow 非依存 / dora ノードではない)。
 
-`dora topic echo` を subprocess で回して motor_status / imu_data / latency /
-state_status の最新値を持ち、端末に 10fps で描き直す。web_monitor と同じ pull 型:
+`dora topic echo` を subprocess で回して最新値を持ち、端末に描き直す (web_monitor と同じ pull 型)。
 
-  * yaml に書かない → 開始バリアに影響しない、起動手順に組み込まなくていい
-  * 見たいときだけ robot 上で立てて Ctrl-C で閉じられる
-  * WiFi を通さない (robot のローカル coordinator に繋ぐ)
-  * rich 不使用 (ANSI で画面クリア → 再描画の素朴な CUI)。dora ノードではないので、
-    受信で CPU を食わず、dataflow の start barrier も塞がない
-
-前提: dataflow に `_unstable_debug.enable_debug_inspection: true`
-      (dataflow_mimic.yaml は設定済み)。`dora` CLI が要る。
-
-使い方 (robot 上):
   cd src/python && ROBOT_CONFIG=robot_config/mimic_v2_5.json python3 data_viewer.py
-  (uv 不要: stdlib + lib/*_format.py だけ)
 
-環境変数:
-  ROBOT_CONFIG    軸名/CAN ID 表示用 (任意、相対パスはリポジトリルート基準)。無ければ番号 (#0, #1, ...) で出す
-  DORA_DATAFLOW   固定したい dataflow 名/UUID (既定: 実行中を自動発見)
-  DORA_BIN        dora 実行ファイル (既定: PATH か ~/dora/target/release/dora)
+前提・環境変数・pull 型にしている理由は data_viewer.md。
 """
 
 import json

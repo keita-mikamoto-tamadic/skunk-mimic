@@ -1,33 +1,7 @@
 """realsense_camera — RealSense の画像を配る dora ノード (用途を限らないカメラドライバ)。
 
-    realsense_camera ──image (bgr8)──▶ realsense_box / 任意の購読者
-                     └─depth (z16) ──▶ (REALSENSE_DEPTH=1 のときだけ)
-
-画像の形式・metadata は lib/image_msg.py。受ける側は
-    img, meta = decode_image(event);  K = intrinsics_of(meta)
-だけでよく、pyrealsense2 は要らない (カメラを開くのはこのノードだけ。RealSense は同時に
-1 プロセスからしか開けないので、画像が要るノードはここから受け取る)。
-
-カメラが無くても止まらない: 未接続・切断中は何も送らず、RETRY_SEC ごとに繋ぎ直す
-(dataflow を道連れにしない。購読側は「画像が来ない」で判断する)。
-
-設定 (dataflow YAML の env):
-  REALSENSE_WIDTH / REALSENSE_HEIGHT   既定 1280 x 720
-  REALSENSE_FPS      上限。既定 30。その解像度で出せる最大に自動で下がる (USB 2 だと 720p は 15)
-  REALSENSE_DEPTH    1 で depth も送る (カラーに位置合わせ済み。内部パラメータは image と共通)
-  REALSENSE_SERIAL   複数台つないだときの指定
-
-YAML 例:
-  - id: realsense_camera
-    path: ../src/python/run_node.bash
-    args: realsense_camera/realsense_camera.py
-    inputs:
-      tick: dora/timer/millis/20      # 新フレームを見に行く周期 (送信はカメラの fps)
-    outputs: [image, depth]
-  受ける側は `image: {source: realsense_camera/image, queue_size: 1}` で最新だけ処理する。
-
-依存: pyrealsense2 — pyproject には入れていない (Jetson では wheel が無いことがある)。
-  cd src/python && uv pip install --python .venv/bin/python pyrealsense2
+image (bgr8) と、REALSENSE_DEPTH=1 なら depth (z16) を出す。カメラが無くても止まらず繋ぎ直す。
+設定・配線・依存は realsense_camera.md。
 """
 
 import os

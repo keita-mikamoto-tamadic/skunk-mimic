@@ -70,14 +70,14 @@
 | キー | | 内容 |
 |---|---|---|
 | `transport` | 必須 | `"socketcan"` / `"dummy"` (ハードなし) |
-| `comm_ch` | 必須 | SocketCAN の netdev 名の配列 (例 `["can0", "can1"]`)。重複不可。複数チャンネルはここに並べる |
+| `comm_ch` | 必須 | SocketCAN の netdev 名の配列 (例 `["can0", "can1"]`)。重複不可。複数チャンネルはここに並べる (PEAK PCAN-M.2 などの複数バス構成用。どの `canX` がどのバスかは `/proc/pcan` で確かめる) |
 
 ### `device.motor` — モータと軸
 
 | キー | | 内容 |
 |---|---|---|
 | `protocol` | 必須 | `"moteus"` / `"foctive"` |
-| `fixed_motor_state` | 省略可 | 上位 (RCM) が自分で作る指令 (STOP の保持・READY の移動) の MotorState を 1 つに固定する。MotorState の名前で書く。省略 = モータ側のプロファイルに任せる (moteus)。FOCTIVE は制御モード同士の直接遷移を無視するので必須 (指定できるのは `"PURE_IMPEDANCE"`) |
+| `fixed_motor_state` | 省略可 | 上位 (RCM) が自分で作る指令 (STOP の保持・READY の移動) の MotorState を 1 つに固定する。MotorState の名前で書く。省略 = モータ側のプロファイルに任せる (moteus)。FOCTIVE は制御モード同士の直接遷移を無視するので必須 (指定できるのは `"PURE_IMPEDANCE"`)。モータ (ファーム) の制約なので `device.motor` に置く。動作の違いは `src/cpp/node/robot_control_manager/README.md` |
 | `axes` | 必須 | 軸の配列 (1 本以上) |
 
 軸 (`device.motor.axes[]`):
@@ -93,8 +93,8 @@
 | `reset_at` | 既定 `"min"` | ゼロ点セットで押し当てる側 (`"max"` / `"min"`) |
 | `velocity_limit` / `accel_limit` | 必須 | 数値、または `"nan"` (リミットなし。車輪など) |
 | `torque_limit` | 必須 | [Nm] |
-| `kp_scale` / `kd_scale` | 既定 `1.0` | RCM が作る指令のゲインの既定値 (実行時に `gain_command` で上書きできる) |
-| `ready_hold` | 省略可 | `{"motor_state", "kp_scale", "kd_scale"}`。READY でこの軸を補間せず、この指令で保持する (連続回転する車輪用) |
+| `kp_scale` / `kd_scale` | 既定 `1.0` | RCM が作る指令のゲインの既定値 (実行時に `gain_command` で上書きできる)。`kd_scale` は `AxisRef.kv_scale` として送られ、moteus の kd_scale / FOCTIVE の imp_kd に掛かる |
+| `ready_hold` | 省略可 | `{"motor_state", "kp_scale", "kd_scale"}`。READY でこの軸を補間せず、この指令 (`ref_val` 0) で保持する。連続回転する車輪のように「`initial_position` へ動かす」意味が無い軸に付ける (mimic の車輪: `VELOCITY` / 0 / 20 で速度 0 を保つ) |
 
 リミットとゲインは **既定値 (リミットは上限)** で、RUN 中は `run_command` の値が使われる。
 
@@ -102,7 +102,7 @@
 
 | キー | | 内容 |
 |---|---|---|
-| `mount_rpy_deg` | 既定 `[0,0,0]` | IMU の取り付け回転 RPY [deg] |
+| `mount_rpy_deg` | 既定 `[0,0,0]` | IMU の取り付け回転 RPY [deg]。`v_robot = Rz(yaw)·Ry(pitch)·Rx(roll)·v_imu`。既定はロボット座標系と一致 |
 
 ### `device.camera`
 
@@ -128,7 +128,7 @@ C++ は読まない (中身を検証しない)。今あるキー:
 | `run_command_timeout` | 既定 `0` | RUN 中に `run_command` がこの秒数途絶えたら STOP へ落とす。`0` = 無効 |
 | `controller` | 既定 `{"type": "angle_pid"}` | RUN の制御則。`type` = stabilizer の制御則の種類 (`angle_pid` / `lqr`)。今あるキーは `type` だけ |
 | `grav_scale` | 既定 `0` | 重力補償トルクの倍率の初期値 (GUI で変更可) |
-| `keepout_boxes` | 既定 `[]` | `{"name", "center": [x,y,z], "size": [x,y,z]}`。肘を入れない直方体 |
+| `keepout_boxes` | 既定 `[]` | `{"name", "center": [x,y,z], "size": [x,y,z]}` (中心と辺の長さ [m]、`name` はログ用)。ロボット座標系の軸に平行な直方体で、rsarm_controller が肘を入れない。TCP は制限しない (`src/cpp/node/rsarm_controller/rsarm_controller.md`) |
 | `cube_config` | 省略可 | 対象物の定義 (aprilcube の config.json)。`realsense_box` が読む |
 
 模倣学習のタスク定義 (観測・行動・ゴール) は別物で、`src/python/lib/il/tasks/` にある。同じ値を両方に書かない。
@@ -158,6 +158,11 @@ C++ は読まない (中身を検証しない)。今あるキー:
 
 パスは環境変数 `ROBOT_CONFIG` で渡す (**必須**。既定のファイルは無い: 指定し忘れたまま別のロボットの設定で
 動かさない)。相対パスはリポジトリルート基準。
+
+C++ のノードは、相対パスがカレントディレクトリにあればそれを使い、無ければ実行ファイルの位置
+(`<root>/src/cpp/node/<name>/build/<bin>` という配置が前提) から導いたリポジトリルートを基準に解決する。
+そのため、dataflow の yaml にマシン依存の絶対パスを書く必要がなく、カレントディレクトリがリポジトリルート以外で
+起動された場合も読める。`model.urdf` / `model.mjcf` などのパスも同じ規則 (`ResolveRepoPath`) で解決する。
 
 - **dataflow の yaml** — パスは 1 か所に書き、アンカーで使い回す:
 

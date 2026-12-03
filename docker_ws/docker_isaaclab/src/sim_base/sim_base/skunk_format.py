@@ -1,8 +1,6 @@
 """skunk-mimic's dora structs (AxisRef, AxisAct, ...) read from its single source, src/data_format/axis_data.json.
 
-The layout is derived from the JSON at run time, as skunk-mimic's tools/gen_data_format.py does at build time (C
-struct, natural alignment, little endian), so it cannot drift from the C++ side: mujoco_backend once kept a hand
-copy of 56 / 32 bytes while the structs had grown to 72 / 48.
+The layout is derived from the JSON at run time, so it cannot drift from the C++ side (sim_base.md「構造体の形」).
 """
 
 import json

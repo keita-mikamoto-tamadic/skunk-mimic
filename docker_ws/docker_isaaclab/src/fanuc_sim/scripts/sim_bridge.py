@@ -1,19 +1,7 @@
 """Run the FANUC CRX-5iA with a Robotiq 2F-85 in Isaac Sim and bridge it to ROS 2 (sim_base.SimApp, --bridge ros
 by default).
 
-    pub  /clock, /isaac_joint_states (position / velocity)   sub  /isaac_joint_commands (position targets)
-
-The Isaac finger_joint is robotiq_85_left_knuckle_joint on the ROS side and the effort of its command is the grip
-force [N], as with the real Robotiq driver (ros2_robotiq_gripper).
-
-.. code-block:: bash
-
-    isaaclab -p /workspace/isaaclab_ws/src/fanuc_sim/scripts/sim_bridge.py
-    isaaclab -p /workspace/isaaclab_ws/src/fanuc_sim/scripts/sim_bridge.py --engine newton_mjwarp --dt 0.01 --viz newton
-    # extra scene assets by name (fanuc_sim.objects.ASSET_SETS), e.g. the red and yellow boxes
-    isaaclab -p /workspace/isaaclab_ws/src/fanuc_sim/scripts/sim_bridge.py --assets boxes
-    # without ROS: the robot holds its initial pose
-    isaaclab -p /workspace/isaaclab_ws/src/fanuc_sim/scripts/sim_bridge.py --bridge none --viz kit
+Topics, the gripper's joint name and force command, usage: fanuc_sim.md「スクリプト」.
 """
 
 from sim_base import EffortLimitedDrive, SimApp

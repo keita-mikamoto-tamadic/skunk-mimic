@@ -1,9 +1,6 @@
 """Build the CRX-5iA + Robotiq 2F-85 assembly USD (robot_file/crx5ia_2f85/crx5ia_2f85.usd). Run once.
 
-The CRX (NVIDIA asset server) and the 2F-85 (robot_file/robotiq/isaacsim_assets submodule) are referenced as they
-are. Mounting follows the Robotiq guide: the gripper is a child of the flange body (J6_link), a fixed joint ties
-it to the flange, and its own articulation root and world root_joint are switched off so that it joins the CRX
-articulation. The root variant set "Gripper" selects the gripper's Physics variant: PhysX or Newton.
+Design notes (how the gripper is mounted, the "Gripper" variant set): README.md, "Isaac Lab 用の USD / URDF".
 
     isaaclab -p build_crx5ia_2f85_usd.py [--out /workspace/robot_file/crx5ia_2f85/crx5ia_2f85.usd]
 """

@@ -11,10 +11,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(ARROW REQUIRED arrow)
 find_package(Eigen3 REQUIRED)
 
-# Pinocchio (posture_ik: MJCF を読んで重心 IK)。pip の `pin` (cmeel ビルド) が
-# ~/.local/lib/python3.*/site-packages/cmeel.prefix に C++ ライブラリ・ヘッダ・CMake config を
-# 丸ごと置くので、システムに無ければそこを探す (robotpkg / ソースビルドなら通常の探索で見つかる)。
-# 別の場所なら -DCMAKE_PREFIX_PATH=<prefix> で指定。
+# Pinocchio (posture_ik)。pip の `pin` (cmeel ビルド) の置き場所も探す (README_PIN_IK.md「ビルド」)
 file(GLOB _CMEEL_PREFIXES "$ENV{HOME}/.local/lib/python3*/site-packages/cmeel.prefix")
 list(APPEND CMAKE_PREFIX_PATH ${_CMEEL_PREFIXES})
 find_package(pinocchio REQUIRED)

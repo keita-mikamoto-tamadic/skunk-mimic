@@ -1,16 +1,6 @@
 """Run a policy cloned from the real demos in the simulated push task, or replay a real demo there.
 
-    # a LeRobot policy (diffusion), served from its own environment by lerobot_ws/policy_server.py:
-    # closed loop, success rate over random box starts
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127.0.0.1 --starts area
-    # watch it
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --remote 127.0.0.1 --num_envs 4 --viz newton_gl
-    # replay a real demo's commands from its box start (how far the sim is from the real robot)
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/il_play.py --replay data/demos/run_X/demo_011.npz
-
-The task (observation, action, how an action becomes a tcp goal) is the repo's shared definition, lib.il: the
-server says which task its policy is for and what its action's components are. The box starts and the scoring
-below are the push task's. ``--save`` writes the tcp / goal / box paths (robot frame) of every env to an npz.
+Usage, and what is shared with the real robot's pipeline: rsarm_sim.md「スクリプト」.
 """
 
 import argparse

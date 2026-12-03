@@ -1,36 +1,8 @@
 """FOCTIVE ロボット操作 GUI ノード (foctive_robot_gui)。
 
-RSARM の操作パネル。状態 (OFF / STOP / READY / RUN) は robot_control_manager (RCM) が、RUN の動き方
-(テレオペ / debug / debug-sin と重力補償) は rsarm_controller が持つ。このノードは操作を送り、
-状態を表示するだけ。指令値は一切作らず、操作を受け付けるかどうかも決めない。
-
-  ブラウザ ──HTTP──▶ foctive_robot_gui ──state_command──▶ robot_control_manager ──motor_commands──▶ DCM
-                            ├──gain_command───▶ robot_control_manager (STOP / READY 中のゲイン)
-                            │                └▶ rsarm_controller      (RUN 中のゲイン)
-                            └──arm_command────▶ rsarm_controller      (mode / debug 目標 / サイン波 / 重力補償の倍率)
-                            ▲── rcm_status (状態・READY の進捗・受理しなかった理由・停止理由) ── RCM
-                            ▲── motor_commands (送信中の指令位置とゲイン) ── RCM
-                            ▲── arm_status (mode / debug 目標 / 重力補償トルク) ── rsarm_controller
-                            ▲── motor_status (実測) ── DCM
-
-操作:
-  サーボOFF (緊急、常時) / サーボON (OFF) / READY (STOP: 初期姿勢へ) / RUN (READY 完了後) /
-  STOP (OFF 以外、その場で保持) → state_command。受理するかは RCM が決め、受理しなかった理由は
-  rcm_status で返る (ここでは遷移の条件を持たない)
-  kp/kd scale (0〜2) → gain_command。STOP・READY 完了後・RUN で効く。READY 開始とサーボ ON で既定値に戻る
-  モード run / debug / debug-sin (RUN 以外)、debug 目標 (pos / FF トルク / 所要時間)、
-  サイン波 開始・停止、重力補償の倍率 → arm_command
-
-緊急停止 (全軸サーボ OFF) を出すのはこのノードだけ。他のページ (rsarm_web_input など) の
-停止ボタンと Esc キーも、このノードの POST /cmd {"cmd": "servo_off"} を呼ぶ (lib/webgui の gui.estopOn)。
-そのため別ポートのページから応答を読めるようにしてある (Handler.cors)。
-
-robot_config から読むのは、表示に使う静的な値だけ (ロボット名、軸の名前・可動範囲・初期姿勢、READY の
-所要時間)。ゲインは設定を解釈せず、RCM が送っている指令 (motor_commands) の値を出す。
-
-環境変数:
-  FOCTIVE_ROBOT_GUI_PORT   HTTP ポート (既定 8790)
-  ROBOT_CONFIG             robot_config JSON (必須。相対パスはリポジトリルート基準)
+RSARM の操作パネル。操作を state_command / gain_command / arm_command として送り、状態を表示するだけ
+(指令値は作らず、受け付けるかどうかも決めない)。緊急停止 (全軸サーボ OFF) を出すのはこのノードだけ。
+入出力・操作・環境変数は foctive_robot_gui.md。
 """
 
 import os

@@ -1,13 +1,6 @@
 """3CoM倒立振子の3次元ラグランジュ運動方程式をSymPyで導出し、A,B行列をCSV出力する。
 
-一般化座標: q = [s, φ, α]（前進距離、ピッチ角、ヨー角）
-3質点: ボディ(mb, Ib, It), 左右ホイール(mw, Iw) × 2
-拘束: ホイールは地面に接触（すべりなし）
-入力: T_φ = TL + TR（バランストルク）, T_α = (TR - TL) * r / D（ステアリングトルク）
-
-出力: 5状態 [ṡ, φ, φ̇, α̇] の連続時間A,B行列
-  ※ α は不可観測（ヨー角自体は動特性に現れない）のため状態から除外し、
-    α̇（ヨーレート）のみ含む4状態とする
+q = [s, φ, α]、状態 [ṡ, φ, φ̇, α̇]、入力 T_φ = TL + TR と T_α = (TR - TL) * r / D。モデルの定義と式は README.md。
 """
 
 import sys
@@ -22,21 +15,7 @@ from three_com_model_crate import create_three_com_params
 
 
 def derive_eom():
-    """SymPyで3DOFラグランジュ運動方程式を導出し、線形化してA,B行列を返す。
-
-    座標系（ボディ固定フレーム）:
-      - s: 前進方向の移動距離（ヘディング方向）
-      - z: 鉛直上向き
-      - φ: ピッチ角（前傾が正）
-      - α: ヨー角（左旋回が正、右手系 z軸上向き）
-
-    ホイール拘束（すべりなし）:
-      左ホイール角速度: ω_L = (ṡ - D/2 · α̇) / r
-      右ホイール角速度: ω_R = (ṡ + D/2 · α̇) / r
-
-    ボディCoM位置（ヘディング方向）:
-      x_body = s + L sin(φ)  （ヘディング方向）
-      z_body = r + L cos(φ)
+    """SymPyで3DOFラグランジュ運動方程式を導出し、線形化してA,B行列を返す（座標と拘束は README.md）。
 
     Returns:
         A_func, B_func: 3CoMパラメータを代入するとA,B行列(numpy)を返す関数
@@ -100,9 +79,6 @@ def derive_eom():
         eom.append(sp.simplify(ddt_dLdqd - dLdq))
 
     # 外力ベクトル（仮想仕事から導出）
-    # s方程式: T_phi / r - b * s_dot / r
-    # φ方程式: T_phi - b * phi_dot
-    # α方程式: T_alpha * D / r - b * alpha_dot
     Q_forces = [
         T_phi / r - b_fric * s_dot / r,
         T_phi - b_fric * phi_dot,
@@ -131,12 +107,7 @@ def derive_eom():
     print(f"  φ̈  = {sp.simplify(phi_ddot_expr)}")
     print(f"  α̈  = {sp.simplify(alpha_ddot_expr)}")
 
-    # --- 線形化（φ=0 周りで展開）---
-    # 状態ベクトル: [ṡ, φ, φ̇, α̇]  (αは不可観測、α̇のみ)
-    # f1 = s̈
-    # f2 = φ̇
-    # f3 = φ̈
-    # f4 = α̈
+    # --- 線形化（φ=0 周りで展開）。状態 [ṡ, φ, φ̇, α̇]（α は不可観測なので α̇ のみ）、f = [s̈, φ̇, φ̈, α̈] ---
 
     # 置換用シンボル（関数→シンボル）
     s_s, s_dot_s = sp.symbols('s sd')

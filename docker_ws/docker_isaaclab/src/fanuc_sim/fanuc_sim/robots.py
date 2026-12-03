@@ -112,9 +112,7 @@ ROBOTIQ_FORCE_MIN, ROBOTIQ_FORCE_MAX = 20.0, 235.0
 
 
 def robotiq_force_fraction(effort: float) -> float:
-    """Grip force command [N] of the real driver -> fraction of the maximum force.
-
-    The driver scales |effort| / 235 to the force register (0..255), which spans about 20..235 N on the gripper.
-    """
+    """Grip force command [N] of the real driver -> fraction of the maximum force (the driver scales |effort| / 235
+    to the force register 0..255, which spans about 20..235 N on the gripper)."""
     frac = min(abs(effort) / ROBOTIQ_FORCE_MAX, 1.0)
     return (ROBOTIQ_FORCE_MIN + frac * (ROBOTIQ_FORCE_MAX - ROBOTIQ_FORCE_MIN)) / ROBOTIQ_FORCE_MAX

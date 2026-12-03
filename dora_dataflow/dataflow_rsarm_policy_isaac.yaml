@@ -1,28 +1,11 @@
-# RSARM × Isaac Sim × 学習した押し方策: dataflow_rsarm_policy.yaml のデバイス側をシムにしたもの
-#
-#   rsarm_policy ──policy_command──▶ rsarm_controller ──run_command──▶ robot_control_manager ──motor_commands──▶ isaac_sim
-#        ▲ motor_status / tcp_state / box_pose (シムの真値)
-#
-# 実機と同じ robot_control_manager・rsarm_controller (IK・クランプ・補間)・rsarm_policy を通すので、実機に繋ぐ前の
-# 確認に使う (il_play.py は Isaac Lab の中の IK で動かすので、この経路は通らない)。箱の位置は isaac_sim の真値。
-# GUI は置かず、auto_run が起動時に RUN まで自動で進める。
-#
-# 起動:
-#   1) cd lerobot_ws && uv run policy_server.py outputs/<学習結果>
-#   2) dora up && dora start dora_dataflow/dataflow_rsarm_policy_isaac.yaml
-#   3) コンテナ: cd /workspace/isaaclab_ws/src/rsarm_sim && isaaclab -p scripts/view_rsarm.py \
-#          --bridge dora --engine newton_mjwarp --viz newton_gl \
-#          --dora_axes shoulder_pitch,shoulder_roll,shoulder_yaw,elbow_pitch
-#   4) http://<host>:8798/ の 開始 / 停止。rsarm_web_input (http://<host>:8795/) の ⌂初期姿勢 で
-#      アームが初期姿勢へ戻り、箱がランダムな位置へ移る (方策を停止してから押す)
+# RSARM × Isaac Lab × 学習した押し方策: dataflow_rsarm_policy.yaml のデバイス側をシムにしたもの
+# (実機につなぐ前の確認用)。起動の順番は dataflow_rsarm.md「方策」
 _unstable_debug:
   enable_debug_inspection: true
 
 nodes:
 
-  # 状態 (OFF / STOP / READY / RUN) と安全ゲート。モータへの指令 (motor_commands) を出すのはこのノードだけ。
-  # STOP の保持と READY の初期姿勢移動はここが作り、RUN 中は rsarm_controller の run_command を通す
-  # (実機の dataflow と同じ。相手が isaac_sim になるだけ)
+  # 状態と安全ゲート。motor_commands を出すのはこのノードだけ (実機の dataflow と同じ。相手が isaac_sim になるだけ)
   - id: robot_control_manager
     path: ../src/cpp/node/robot_control_manager/build/robot_control_manager
     env:
@@ -47,8 +30,7 @@ nodes:
     outputs:
       - state_command
 
-  # RUN の中身 (run mode: テレオペ、debug mode: 軸ごとの目標) と重力補償。
-  # 指令は run_command として RCM へ渡す (RCM が RUN の間だけ通す)
+  # RUN の中身と重力補償。指令は run_command として RCM へ渡す
   - id: rsarm_controller
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:
@@ -96,8 +78,7 @@ nodes:
       - drive_command
       - home_command
 
-  # 学習した押し方策の実行 (操作ページ http://<host>:8798/ の 開始 / 停止)。方策そのものは
-  # lerobot_ws/policy_server.py が持ち、開始を押したときに繋ぐ (サーバーが無くても dataflow は止まらない)
+  # 学習した押し方策の実行 (操作ページ http://<host>:8798/)。方策は lerobot_ws/policy_server.py が持つ
   - id: rsarm_policy
     path: ../src/python/run_node.bash
     args: rsarm_policy/rsarm_policy.py

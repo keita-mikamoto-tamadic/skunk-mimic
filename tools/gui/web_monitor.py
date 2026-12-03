@@ -1,35 +1,7 @@
 """web モータ監視 GUI ―― dataflow 非依存のトピックブリッジ。
 
-設計の肝:
-  motor_status は foctive でも mimic でもどんな相手でも同じ
-  `device_control_manager/motor_status`。だからこのモニタは特定 dataflow に
-  紐づかない。`dora topic echo` (dataflow 非依存のトピック購読) で生バイトを
-  受け、AxisAct にデコードして、ブラウザへ JSON を SSE 配信するだけ。
-
-  [実行中 dataflow を自動発見] ─ dora list
-            │
-            ▼
-  dora topic echo -d <df> device_control_manager/motor_status --format json
-            │  {"data":[<AxisAct 48B>...], ...}  ← dora が envelope を解いて生バイトを渡す
-            ▼
-  web_monitor.py ── AxisAct デコード(lib.axis_data_format) ──HTTP/SSE──> web_monitor.html
-
-特徴:
-  * dora node add も deploy も daemon 配置も不要。dataflow に一切属さない。
-  * `dora topic echo` は coordinator に WS で繋ぐので PC からでも robot からでも動く。
-  * 前提は dataflow 側の `_unstable_debug.enable_debug_inspection: true` だけ
-    (トピック inspection 一般に必要。monitor 固有の依存ではない)。
-  * dataflow が止まる/別の相手(mimic 等)に変わっても、自動で再発見して追従する。
-
-依存: Python stdlib のみ (lib.axis_data_format は struct だけ)。`dora` CLI が要る。
-
-環境変数:
-  DORA_COORDINATOR_ADDR  coordinator の IP (dora CLI が読む。既定 127.0.0.1)
-  WEB_MONITOR_PORT       HTTP ポート (既定 8765)
-  DORA_TOPIC             購読トピック (既定 device_control_manager/motor_status)
-  DORA_DATAFLOW          固定したい時の dataflow 名/UUID (既定: 実行中を自動発見)
-  DORA_BIN               dora 実行ファイルパス (既定: PATH か ~/dora/target/release/dora)
-  ROBOT_CONFIG           軸名/CAN ID 表示用 (任意、相対パスはリポジトリルート基準)。無ければ番号で出す
+`dora topic echo` で motor_status の生バイトを受け、AxisAct にデコードして、ブラウザへ JSON を SSE で配る。
+dataflow には属さない (実行中の dataflow は dora list で自動発見する)。仕組み・起動・環境変数は README.md。
 """
 
 import json

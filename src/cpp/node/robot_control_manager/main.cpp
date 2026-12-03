@@ -13,12 +13,7 @@
 #include "../../lib/fault_evaluator.hpp"
 #include "../../lib/dora_helpers.hpp"
 
-// RCM は RT 化しない (試して戻した): proc は安定するが wait (motor_status の
-// 配送待ち 4〜7ms) は縮まず制御遅延は変わらない一方、RT 優先度が daemon の
-// 配送スレッドを追い出して CAN 周期側を遅らせる要因にしかならないため。
-//
-// config パスは環境変数 ROBOT_CONFIG で指定する (必須。dataflow の yaml で、設定を読む他のノードと
-// 同じパスを渡す)。相対パスは robot_config::ResolveConfigPath がリポジトリルート基準で解決する。
+// RCM は RT 化しない (試して戻した。README.md「実装上の決めごと」)
 
 // 入出力ID
 constexpr const char* kInputStateCommand  = "state_command";
@@ -43,9 +38,7 @@ static const char* StateName(State s) {
 }
 
 int main() {
-    // 設定の読み込みと検証は dora に繋ぐ前に行う。不正なら (ファイルが無い、形が違う、RCM の
-    // 前提を満たさない = 例: 車輪に ready_hold が無い) ここで終了し、dataflow の起動そのものが
-    // 失敗する。
+    // 設定の読み込みと検証は dora に繋ぐ前に行う (不正なら dataflow の起動が失敗する)
     RobotConfig config;
     RobotControlManager sm;
     try {
@@ -62,9 +55,7 @@ int main() {
     auto node = init_dora_node();
     std::cout << "started" << std::endl;
 
-    // Step() に渡す dt = 前の motor_status からの実経過時間。DCM の tick (mimic 3 ms /
-    // rsarm 2 ms) を仮定しないので、READY の所要時間は tick によらず interpolation_time になる。
-    // 配送が詰まって間が空いても一度に進む量は kDtMax まで (指令の飛び防止)。
+    // Step() に渡す dt = 前の motor_status からの実経過時間 (DCM の tick を仮定しない)。上限は kDtMax
     constexpr double kDtMax = 0.02;
     bool have_step_time = false;
     auto last_step_time = std::chrono::steady_clock::now();
@@ -73,9 +64,7 @@ int main() {
     State last_sent_state = State::OFF;
     int status_decim = 0;
 
-    // rcm_status: 中身が変わったとき + 50 ms ごと (READY の進捗表示用)。
-    // 進捗は毎 tick 変わるので変化判定からは外す (毎 tick 送ると state_status と同じく
-    // WiFi 越しの購読者への転送で daemon が詰まる)。
+    // rcm_status: 中身が変わったとき + 50 ms ごと。毎 tick 変わる progress は変化の判定から外す
     RcmStatus last_rcm_status{};
     bool rcm_status_sent = false;
     auto last_rcm_status_time = std::chrono::steady_clock::now();
@@ -104,19 +93,9 @@ int main() {
         }
     };
 
-    // 受信レート計測 (診断用): motor_status を実際に何件/秒受け取れているかを
-    // 1 秒ごとにログ出力する。DCM は 333Hz で送っているので、それを大きく
-    // 下回れば daemon での配送落ち (queue 溢れ) が起きている。
-    // 補間は motor_status の到着回数で進むため、落ちると補間が遅く/カクつく。
-    // gap = 「前の motor_status 到着 → 次の到着」の最大。これを
-    //   proc = 制御計算〜送信完了 (RCM 自身の処理時間) と
-    //   wait = 送信完了 → 次イベント取り出し (next() で待っていた時間 = 配送 + スケジューリング)
-    // に分解して、どちらが gap を作っているかを見る。
-    // transit = 送信側 (DCM) が付けた HLC タイムスタンプ → RCM が next() で
-    // 手にした時刻。同一ホストなので CLOCK_REALTIME 共通で直接引ける。
-    // wait と違い「経路にかかった時間」だけを切り出す (RCM の処理や起床の待ちを
-    // 含まない)。metadata.timestamp は uhlc の NTP64 (上位 32bit = UNIX 秒、
-    // 下位 32bit = 秒の 1/2^32)。
+    // 受信計測 (診断用): 1 秒ごとに "motor_status rx:" をログに出す。gap / proc / wait / transit の
+    // 定義と読み方は docs/rt_meas.md §1-1。transit に使う metadata.timestamp は uhlc の NTP64
+    // (上位 32 bit = UNIX 秒、下位 32 bit = 秒の 1/2^32)
     long rx_count = 0;
     long rx_gap_max_us = 0;
     long proc_max_us = 0, proc_sum_us = 0;
@@ -240,10 +219,8 @@ int main() {
                         rx_window_start = proc_end;
                     }
                 }
-                // state_status は変化時 + キープアライブ (~10Hz) のみ。
-                // 毎イベント (333Hz) 送ると、WiFi 越しの購読者 (robot_web_gui)
-                // への転送が daemon を詰まらせ motor_status に 30ms 超の穴が開き、
-                // 下の watchdog が誤発動する (実測 max 48ms)。
+                // state_status は変化時 + 約 10 Hz だけ送る (毎回送ると daemon が詰まる。
+                // README.md「実装上の決めごと」)
                 if (sm.GetState() != last_sent_state || ++status_decim >= 33) {
                     last_sent_state = sm.GetState();
                     status_decim = 0;

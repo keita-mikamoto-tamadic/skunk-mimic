@@ -1,46 +1,7 @@
 """rerun_viewer — 受け取った入力を何でも Rerun に流す dora ノード (表示と記録)。
 
-    任意のノード ──<input>──▶ rerun_viewer ──▶ Rerun ビューア / .rrd ファイル
-
-入力名がそのまま Rerun の entity 名になる。中身の解釈は入力ごとに自動で決まる:
-
-  画像      metadata に encoding があるもの (lib/image_msg.py の形式。realsense_camera の image / depth)
-            bgr8・rgb8・mono8 → 画像、z16 → 距離画像 (depth_scale で m に換算)
-  構造体    src/data_format の構造体のバイト列 → フィールドごとの時系列グラフ <input>/<field>。
-            複数個並んだもの (motor_status = 軸数 × AxisAct) は <input>/<番号>/<field>。
-            どの構造体かは、入力名が構造体名と同じなら自動 (box_pose → BoxPose、tcp_state → TcpState)。
-            違う名前なら RERUN_STRUCTS で指定する
-  数値配列  float / int の Arrow 配列 → 要素ごとの時系列 <input>/<番号> (16 要素まで)
-  その他    解釈できないものは、最初の 1 回だけ「受信したが解釈できない」と Rerun のログに出す
-
-配線するだけで増やせる (このノードのコードは触らない):
-  - id: rerun_viewer
-    path: ../src/python/run_node.bash
-    args: rerun_viewer/rerun_viewer.py
-    env:
-      RERUN_STRUCTS: "motor_status=AxisAct"
-    inputs:
-      image: {source: realsense_camera/image, queue_size: 1}
-      box_pose: realsense_box/box_pose
-      motor_status: device_control_manager/motor_status
-
-設定 (env):
-  RERUN_MODE     spawn (既定): このマシンの画面にビューアを開く
-                 serve: ブラウザ用に配信する (画面の無いマシン向け。開く URL を起動時に表示)
-                 none:  ビューア無し (RERUN_SAVE だけ使うとき)
-  RERUN_SAVE     .rrd の保存先。指定すると記録もする (あとで `rerun <file>.rrd` で再生。serve とは併用不可)
-  RERUN_STRUCTS  "入力名=構造体名" を空白区切りで (例 "motor_status=AxisAct status2=AxisAct")
-  RERUN_MAX_HZ   構造体・数値配列を流す上限 [Hz] (入力ごと。既定 50。0 で無制限)。
-                 画像は間引かない (配線側の queue_size: 1 で最新だけ受ける)
-  RERUN_JPEG     カラー画像を JPEG にして流すときの品質 (1〜100)。既定 0 = 無圧縮。
-                 記録するとき (1280x720 の無圧縮は毎秒 40 MB) や serve のときに指定する
-  RERUN_APP      Rerun 上のアプリ名 (既定 skunk-mimic)
-  RERUN_FLUSH_TICK_SECS  SDK がまとめて送る間隔 [s] (Rerun 自身の設定)。ビューアへ流すときの既定は 0.008
-
-ビューアが開けない・接続が切れても止まらない (dataflow を道連れにしない)。
-
-依存: rerun-sdk — pyproject には入れていない。
-  cd src/python && uv pip install --python .venv/bin/python rerun-sdk
+入力名が entity 名になり、画像・構造体・数値配列を自動で見分ける。配線するだけで増やせる。
+解釈の決まり・設定 (RERUN_*)・依存は rerun_viewer.md。
 """
 
 import importlib
@@ -88,11 +49,7 @@ def struct_key(name: str) -> str:
 
 def open_viewer():
     """このマシンの画面にビューアを開く (既に開いていればそれを使う)。
-
-    rr.spawn() は使わない: ビューアがこのノードの標準出力を引き継ぐので、dora から見ると
-    ノードが終わったあとも出力が閉じず、停止のたびに 15 秒待たされて強制終了になる。
-    ビューアは dataflow を止めても残る (記録を見返せる。次の起動でもそのまま使う)。
-    """
+    rr.spawn() は使わない (停止のたびに 15 秒待たされる。rerun_viewer.md「設計上の決めごと」)。"""
     with socket.socket() as s:
         s.settimeout(0.3)
         if s.connect_ex(("127.0.0.1", GRPC_PORT)) == 0:
@@ -117,8 +74,7 @@ def start_rerun(rr):
     mode = os.environ.get("RERUN_MODE", "spawn")
     save = os.environ.get("RERUN_SAVE") or None
     if mode in ("spawn", "serve"):
-        # SDK の既定は 200 ms ごとのまとめ送り。画像が 6 枚ずつ固まって届くので、表示が
-        # 0.09〜0.35 s 遅れでカクつく (実測)。8 ms にすると 0.15 s 前後で一定になる
+        # SDK の既定 (200 ms ごとのまとめ送り) だと表示がカクつくので 8 ms にする
         os.environ.setdefault("RERUN_FLUSH_TICK_SECS", "0.008")
     rr.init(os.environ.get("RERUN_APP", "skunk-mimic"))
     try:

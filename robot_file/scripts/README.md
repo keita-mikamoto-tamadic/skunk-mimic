@@ -12,7 +12,7 @@ uv run mjmodel_converter.py ../<robot> [-o <path>.xml] [--no-validate]
 ```
 
 生成後に MuJoCo で読み込んで body 数・質量・keyframe を表示する (`--no-validate` で省略)。
-シミュレーションで使うには `dataflow_mimic_sim.yaml` (実機 `dataflow_mimic.yaml` のシム版) を起動し、`mujoco_backend` を `MUJOCO_MODEL=scene.xml` 付きで立ち上げる (手順は yaml 冒頭コメント)。`robot_file/mimic_v2_5/scene.xml` は**手書き**で、床 (無限グリッド)・光源・カメラを持ち、同フォルダの `mimic_v2_5.xml` を `<include>` する。生成側 (ロボット XML) は床・光源・カメラを一切持たない (単体で読むと床が無い)。
+シミュレーションで使うには `dataflow_mimic_sim.yaml` (実機 `dataflow_mimic.yaml` のシム版) を起動し、`mujoco_backend` を `MUJOCO_MODEL=scene.xml` 付きで立ち上げる (手順は `dora_dataflow/dataflow_mimic.md`「シム版」)。`robot_file/mimic_v2_5/scene.xml` は**手書き**で、床 (無限グリッド)・光源・カメラを持ち、同フォルダの `mimic_v2_5.xml` を `<include>` する。生成側 (ロボット XML) は床・光源・カメラを一切持たない (単体で読むと床が無い)。
 
 ## 入力
 
@@ -28,7 +28,7 @@ uv run mjmodel_converter.py ../<robot> [-o <path>.xml] [--no-validate]
 
 - CSV は g / mm / g·mm² → kg / m / kg·m² に変換する (他の単位表記も `MASS_UNIT` 等に追加すれば読める)。
 - `Center of Mass` は Fusion の**部品原点**基準。MuJoCo の body 原点 = 関節の回転中心なので、**Fusion 側で部品原点を関節中心に置いておく**こと (v2 以来の前提。`wheel` の CoM が車軸上に乗っているかで確認できる)。
-- 慣性テンソルの非対角成分 (Ixy, Ixz, Iyz) は Fusion の値を**そのまま** `fullinertia` に渡す。Fusion の出力はテンソル成分そのもの (−∫xy dm) で、スクリプトが `at Origin` ブロックと平行軸の定理で突き合わせて検証する。規約が違えば `parallel-axis mismatch` 警告が出る (mimic_v2_5 の CSV では全部一致)。
+- 慣性テンソルの非対角成分 (Ixy, Ixz, Iyz) は Fusion の値を**そのまま** `fullinertia` に渡す。Fusion の出力はテンソル成分そのもの (−∫xy dm) で、スクリプトが `at Origin` ブロックと平行軸の定理で突き合わせて検証する。規約が違えば (積 ∫xy dm なら符号が逆になる) 一致せず、`parallel-axis mismatch` 警告が出る (mimic_v2_5 の CSV では全部一致)。
 - 関節位置 (`pos`) は CSV に含まれない。`model.json` に書く。mimic_v2_5 は関節オフセット・メッシュ・衝突形状が v2 と同一で、変わったのは質量・重心・慣性 (CSV 側) のみ。
 
 ### `model.json` の主なキー
@@ -103,3 +103,51 @@ actuator は `general` で、`mujoco_backend` が `biasprm` から `base_kp = -b
 
 未対応。free joint 無し + jointpos/jointvel センサの変種が要るときは、生成した XML をもとに作るか、
 `model.json` に `"joint": {"type": "free"}` を外した variant を書く (センサは `sensors` に `jointpos` / `jointvel` を列挙)。
+
+## Isaac Lab 用の USD / URDF (`build_*.py`)
+
+Isaac Lab で使うロボットの USD と、IK 用の URDF を作るスクリプト。Isaac Lab のコンテナ (`docker_ws/docker_isaaclab`。
+`robot_file/` は `/workspace/robot_file` に見える) の中で実行する。部品を変えたら 1 回実行すればよい。
+
+| スクリプト | 作るもの | 実行 |
+|---|---|---|
+| `build_flywheel_usd.py` | `fly_wheel/flywheel.usd`、`flywheel_fixed.usd` | `python build_flywheel_usd.py [--dir /workspace/robot_file/fly_wheel]` |
+| `build_rsarm_usd.py` | `rsarm_v0/rsarm.usd`、`table.usd` | `python build_rsarm_usd.py [--dir /workspace/robot_file/rsarm_v0]` |
+| `build_rsarm_urdf.py` | `rsarm_v0/rsarm.urdf` | `python build_rsarm_urdf.py [--dir /workspace/robot_file/rsarm_v0]` |
+| `build_crx5ia_2f85_usd.py` | `crx5ia_2f85/crx5ia_2f85.usd` | `isaaclab -p build_crx5ia_2f85_usd.py [--out /workspace/robot_file/crx5ia_2f85/crx5ia_2f85.usd]` |
+
+### 部品の扱い (flywheel、rsarm)
+
+- 部品 (`mesh/`、mm、Z up、部品のローカル座標) は、衝突形状も含めてそのまま参照する。
+- 描画するメッシュが衝突形状を兼ねている場合は、描画用のメッシュと、衝突用の写し (purpose = guide) に分ける
+  (`sim_base.usd_build.split_visual_colliders`)。
+- 分けた結果は部品ごとのレイヤ (`parts/<名前>.usd`) に書き、ロボットの USD はそれを instanceable として参照する
+  (`sim_base.usd_build.write_part_layer`)。
+- 質量特性は CSV (Fusion 360 の物理プロパティ) から取る。
+
+### flywheel
+
+- ボディは `base` と `wheel` の 2 つで、部品の原点は同じ位置にある。`base` は固定しない (足の先で立つ)。
+  `wheel` は、その原点で X 軸まわりの回転関節 `wheel` でつながる。
+- `base` の衝突形状 (書き出しでは三角メッシュ) は凸包にする。動くボディの衝突形状は凸でなければならないため。
+  床に対しては、凸包の頂点が足りていれば凸包で正確に表せる。
+  既定の 64 頂点の凸包では足先の片側が削れ、斜めの辺で立ってしまうので、Newton では厳密な凸包、PhysX では上限の 255 頂点にしている。
+- `flywheel_fixed.usd` は、ベースをワールドに固定した同じロボット (ホイールの同定用)。
+
+### rsarm
+
+- CSV から使うのは、質量特性と、各部品の位置 (「World X,Y,Z」 = 関節の位置) だけ。
+- `table.usd` は机を包むだけの USD (mm のまま。スケールは使う側の `TABLE_CFG` で掛ける。衝突形状は同じやり方で分ける)。
+- `rsarm.urdf` は Pinocchio / Pink の IK 用で、運動学だけを持つ。`build_rsarm_usd.py` と同じ CSV から作るので、
+  USD と食い違わない。
+- 中身は、リンク `A000` 〜 `A400` (質量特性あり、形状なし)、回転関節 4 つ、`A400` に固定したフレーム `tcp`
+  (先端の球の中心。`tcp.csv`)。
+- 関節の可動域は USD には無い。URDF では ±2π にしている。URDF の revolute には可動域が必須で、
+  revolute なら Pinocchio が 1 座標として扱うため。
+
+### crx5ia_2f85 (CRX-5iA + Robotiq 2F-85)
+
+- CRX (NVIDIA のアセットサーバ) と 2F-85 (`robot_file/robotiq/isaacsim_assets` のサブモジュール) を、そのまま参照する。
+- 取り付けは Robotiq のガイドに従う。グリッパをフランジのボディ (`J6_link`) の子にし、固定関節でフランジにつなぐ。
+  グリッパ自身の articulation root と、ワールドへの `root_joint` は無効にして、CRX の articulation に入れる。
+- ルートの variant set `Gripper` で、グリッパの物理の variant (PhysX / Newton) を選ぶ。

@@ -1,10 +1,6 @@
 """Check the generated RSARM USD against the CAD CSVs, then in simulation.
 
-1. static (pxr): body origins, mass / center of mass / inertia tensor, joint axes and anchors vs the CSVs
-2. sim: hold the initial pose (RSARM_CFG.init_state), then move each joint alone by +0.5 rad and check
-   that its child rotates about the expected world axis around its own origin
-
-    isaaclab -p /workspace/isaaclab_ws/src/rsarm_sim/scripts/check_rsarm.py [--engine newton_mjwarp]
+What is checked, and usage: rsarm_sim.md「スクリプト」.
 """
 
 import argparse

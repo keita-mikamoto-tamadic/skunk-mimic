@@ -1,15 +1,8 @@
 #pragma once
-// IMU 取り付け回転の数学 (header-only)。
-//
-// 取り付け回転 R_ri = 「IMU 座標系のベクトルをロボット座標系へ写す回転」を
-// RPY (deg, Z-Y-X 順: R = Rz(yaw)·Ry(pitch)·Rx(roll)) で指定し、
-//   - ベクトル (accel/gyro):      v_robot = R_ri · v_imu
-//   - 姿勢 quaternion:            q_world_robot = q_world_imu ⊗ q_mount⁻¹
-//     (q_mount = R_ri に対応する quaternion。IMU がロボットに対して q_mount
-//      だけ回して取り付けられているとき、world から見たロボットの姿勢は
-//      IMU の姿勢から取り付け分を戻したもの)
-// を計算する。取り付けがロボット座標系と一致なら恒等 (rpy = 0,0,0)。
-//
+// IMU 取り付け回転の数学 (header-only)。取り付け回転 R_ri (IMU 座標系 → ロボット座標系) を
+// RPY [deg] で指定する (R = Rz(yaw)·Ry(pitch)·Rx(roll)。一致していれば 0,0,0)。
+//   ベクトル (accel / gyro):  v_robot = R_ri · v_imu
+//   姿勢 quaternion:          q_world_robot = q_world_imu ⊗ q_mount⁻¹  (取り付け分を戻す)
 // quaternion は (w, x, y, z) 順 (Madgwick 出力と同じ)。
 
 #include <array>

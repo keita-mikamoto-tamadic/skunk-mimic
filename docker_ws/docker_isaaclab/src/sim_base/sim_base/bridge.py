@@ -6,11 +6,7 @@ import math
 
 class Bridge:
     """Joint commands in, joint states out. This base talks to no one: the robot holds its initial pose, and Python
-    code (an app hook, a test) can set :attr:`target` / :attr:`effort` directly.
-
-    Subclasses connect a transport (:class:`~sim_base.ros_bridge.RosBridge`, :class:`~sim_base.dora_bridge.DoraBridge`) and feed
-    :meth:`set_command` from it. Names on the outside are ``name_map[isaac_name]`` (default: the Isaac name),
-    with ``prefix`` prepended.
+    code can set :attr:`target` / :attr:`effort` directly. Subclasses connect a transport (sim_base.md「SimApp と Bridge」).
     """
 
     name = "none"

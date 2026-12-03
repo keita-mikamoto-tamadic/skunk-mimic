@@ -1,23 +1,8 @@
 """dora bridge: a dynamic dora node speaking skunk-mimic's axis structs, as its mujoco_backend does.
 
-    in   motor_commands  AxisRef[]  one per axis
-    out  motor_status    AxisAct[]  one per axis, every physics step
+    in   motor_commands  AxisRef[]      out  motor_status  AxisAct[]  (every physics step)
 
-So the sim slots into a skunk-mimic dataflow in place of device_control_manager (or mujoco_backend):
-
-    - id: isaac_sim            # --dora_node_id
-      path: dynamic
-      inputs:
-        motor_commands: robot_control_manager/motor_commands
-      outputs:
-        - motor_status
-
-Start the dataflow (dora daemon of the same dora commit, see the Dockerfile), then the sim with --bridge dora.
-Axes are joints by name, in axis order (--dora_axes; default: every joint in Isaac order).
-
-The articulation takes position targets only: POSITION / POSITION_PD / CASCADE_POS_PID / PURE_IMPEDANCE set the target to ref_val,
-OFF and STOP hold the position they were entered at, the other modes (velocity, torque, current, voltage) are
-ignored and hold too. Gain scales and limits are not applied.
+Dataflow wiring, start order and how each motor_state is handled: sim_base.md「dora」.
 """
 
 import argparse

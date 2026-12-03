@@ -11,10 +11,8 @@ MM = 1e-3
 
 
 def read_csv(path: Path) -> dict:
-    """Part position [m] and mass properties [kg, m, kg m^2] from a Fusion 360 property export.
-
-    Keys and values are separated by tabs or by spaces (both export variants), one entry per line.
-    """
+    """Part position [m] and mass properties [kg, m, kg m^2] from a Fusion 360 property export (keys and values
+    separated by tabs or by spaces, one entry per line)."""
     txt = path.read_text(encoding="utf-8", errors="replace")
 
     def vec(key):
@@ -43,13 +41,8 @@ def apply_mass(prim: Usd.Prim, csv: dict) -> None:
 
 
 def split_visual_colliders(stage: Usd.Stage) -> list[Usd.Prim]:
-    """Split each drawn collider mesh into the visual mesh and a guide-purpose collision copy (sibling <name>_collision).
-
-    Isaac Lab's Newton cloner imports with hide_collision_shapes=True, which hides every collider of a body (or of
-    the static scene) that also has visual meshes, so a drawn mesh that is also a collider vanishes in the Newton
-    viewer. Guide purpose keeps the copy hidden in Kit too, as the viewports draw only default and proxy.
-    Returns the collision copies.
-    """
+    """Split each drawn collider mesh into the visual mesh and a guide-purpose collision copy (sibling
+    <name>_collision), so the Newton viewer still draws it (sim_base.md「USD の組み立て」). Returns the copies."""
     copies = []
     for prim in [p for p in stage.Traverse() if p.IsA(UsdGeom.Mesh) and p.HasAPI(UsdPhysics.CollisionAPI)]:
         img = UsdGeom.Imageable(prim)
@@ -70,12 +63,8 @@ def split_visual_colliders(stage: Usd.Stage) -> list[Usd.Prim]:
 
 def write_part_layer(out: Path, part_ref: str) -> tuple[Usd.Stage, list[Usd.Prim]]:
     """New layer ``out`` whose default prim /part references ``part_ref`` (relative to ``out``) with its colliders
-    split (split_visual_colliders). Returns the stage, unsaved, and the collision copies.
-
-    Robot USDs reference these layers as instanceable: cloned envs then share each part's meshes (the Fusion exports
-    are heavy; uninstanced, 4096 PhysX envs took 60 GB of host memory). An instance cannot be overridden from
-    outside, hence the split in a layer of its own.
-    """
+    split (split_visual_colliders). Returns the stage, unsaved, and the collision copies. Robot USDs reference
+    these layers as instanceable (sim_base.md「USD の組み立て」)."""
     out.unlink(missing_ok=True)
     stage = Usd.Stage.CreateNew(str(out))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)

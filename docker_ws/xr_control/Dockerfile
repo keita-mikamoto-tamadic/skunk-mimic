@@ -1,9 +1,5 @@
-# CloudXR runtime + dora XR 入力ノード (Meta Quest / Isaac Teleop a.k.a. IsaacCapture)。
-# ~/ros_for_isaaclab/xr_ws からの移植 (ROS 非依存のまま)。1 イメージを 2 サービスで使う:
-#   cloudxr  — CloudXR ランタイム (--setup-oob: HMD を被らずに adb でセットアップ)
-#   xr_input — dora ノード (OpenXR クライアントとして ~/.cloudxr 経由で attach し、
-#              クラッチテレオペの TcpCommand を出す)
-#
+# CloudXR runtime + dora XR 入力ノード (Meta Quest / Isaac Teleop a.k.a. IsaacCapture)。1 イメージを cloudxr と
+# xr_input の 2 サービスで使う (README.md「構成」)。
 # dora は skunk-mimic の採用コミットとソースビルドで一致させる (docs/dora-upgrade.md)。
 
 ARG DORA_COMMIT=fd1f050b48d8dd943c1764e8e73631e8c310866b

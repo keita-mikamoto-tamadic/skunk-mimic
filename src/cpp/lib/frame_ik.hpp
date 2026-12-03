@@ -1,19 +1,9 @@
 #pragma once
-// frame_ik — 汎用フレーム位置 IK (Pinocchio、減衰付き最小二乗)。
-//
-// stabilizer/posture_ik (重心拘束・2 未知数の専用 IK) の汎用版: 任意のモデル
-// (URDF / MuJoCo MJCF、拡張子で判別) を読み、指定した 1 自由度関節集合を未知数、
-// 指定フレームの 3D 位置を拘束として、毎制御周期 1 反復の減衰付き LS で解く。
-//   Δq = Jᵀ (J Jᵀ + λI)⁻¹ (target − pos)
-// 冗長自由度 (関節数 > 3) は最小ノルム解に落ちる (Isaac Lab の Newton IK / diff IK と
-// 同系)。関節リミットはモデルから読んでクランプ、1 反復のステップ幅も制限する。
-//
-// 前提: 固定ベース (ベースが動くロボットはモデル側でベースを world 固定にしておく)。
-// 使い方 (rsarm_controller 参照):
-//   FrameIk ik;
-//   ik.Load({.model_path=..., .joints={"shoulder_pitch",...}, .frame="tcp"}, &err);
-//   Eigen::VectorXd q = ...;                 // 実測で初期化 (warm start)
-//   ik.Step(target, q);                      // 毎周期 1 反復
+// frame_ik — 汎用フレーム位置 IK (Pinocchio)。stabilizer/posture_ik の汎用版。
+// モデル (URDF / MJCF、拡張子で判別) の 1 自由度関節の集合を未知数、指定フレームの 3D 位置を拘束として、
+// 毎制御周期 1 反復の減衰付き最小二乗で解く:  Δq = Jᵀ (J Jᵀ + λI)⁻¹ (target − pos)
+// 冗長自由度 (関節数 > 3) は最小ノルム解になる (Isaac Lab の Newton IK / diff IK と同系)。
+// 前提は固定ベース。使い方は rsarm_controller (Load → q を実測で初期化 → 毎周期 Step)
 
 #include <string>
 #include <vector>

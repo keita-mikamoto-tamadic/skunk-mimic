@@ -29,15 +29,7 @@ def create_three_com_params(
     model: mujoco.MjModel,
     data: mujoco.MjData,
 ) -> ThreeCoMParams:
-    """FK済みdata から3CoM等価パラメータを計算する。
-
-    手順:
-    1. 各ボディのワールド座標CoM・質量・慣性をMuJoCo APIから取得
-    2. 非ホイールボディの合成質量・合成CoM・合成慣性（平行軸の定理）を計算
-    3. ホイール半径はcollision geom (cylinder) のsizeから取得
-    4. トレッド幅は左右ホイールCoMのY距離
-    5. Lは合成CoMのZ座標 - ホイール接地点Z座標
-    """
+    """FK済みdata から3CoM等価パラメータを計算する（手順は scripts/calc_ab_matrix/README.md）。"""
     # --- ホイール半径をcylinder geomから取得 ---
     r = _get_wheel_radius(model)
 

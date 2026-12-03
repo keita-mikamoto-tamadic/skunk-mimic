@@ -1,27 +1,11 @@
 """Real demos (rsarm_web_input's demo_NNN.npz) -> a LeRobot dataset, to train LeRobot's policies on them.
 
     cd lerobot_ws
-    uv run convert_demos.py data/demos/run_20261123_181150
-    uv run convert_demos.py data/demos/run_A data/demos/run_B --name both
-    uv run convert_demos.py data/demos/run_A data/demos/run_B --name both_img --image 320x180
+    uv run convert_demos.py data/demos/run_A data/demos/run_B --name both [--image 320x180]
 
-Arguments: run directories or demo files (relative to rsarm_sim, where the recorder puts them, or to here). The
-demos go through lib.il.demo.load_demo (the task's rate, trimmed to the motion), one episode each; ``--task`` says
-which task's observation and action they are read as (lib.il.tasks; policy.py has the dataset's layout). All the
-demos are for training: their box starts are spread over the table on purpose, and the test of a policy is how
-close to the goal it pushes a box put anywhere (il_play.py). ``--val-every N`` marks every N-th demo for
-validation instead, for eval_offline.py.
-
-Writes datasets/<name>/ (a LeRobot v3 dataset, nothing leaves this machine) and datasets/<name>/demos.json, the
-card a policy trained on it is read with: the task, the observation terms and action components, the demo behind
-every episode and the train / validation episodes. Prints the training command.
-
-``--image WxH``: the camera image (demo_NNN_image.npz, scaled to W x H) takes the place of the task's
-environment terms (the box's estimated pose): no observation.environment_state. Stored as images, not video: no
-codec between what the policy is trained on and what the camera gives it, and random access while training.
-
-The steps where the operator pauses mid-motion are kept: the frames of an episode are one timeline, and a chunk
-across a cut-out pause would be a motion nobody demonstrated.
+Writes datasets/<name>/ (a LeRobot v3 dataset) and its card, datasets/<name>/demos.json. What goes into the dataset
+and why (all demos for training, pauses kept, images instead of video): README.md, "データの対応" and
+"箱の位置の代わりにカメラ画像を使う".
 """
 
 import argparse

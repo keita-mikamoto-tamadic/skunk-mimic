@@ -51,8 +51,47 @@ xr_input を触ったら `dora start` もやり直す (xr_up.bash は毎回ま�
 - 係合時のコントローラの向き (ヨー) がロボット +x に対応。既定はヘッドセットヨー基準
   (`XR_USE_TORSO=1`) なので体ごと向きを変えてもロボットは動かない
 - **z は係合時の高さに固定** (XY 変位のみ反映、`XR_LOCK_Z=1` 既定。高さは web GUI で操作)
-- 並進スケール `XR_POS_SCALE` (既定 1.5)。到達球・z 床・肘 veto は rsarm_controller 側で常時有効
+- 並進スケール `XR_POS_SCALE` (コードの既定は 1.5。`docker-compose.yaml` が 0.5 を設定している)。
+  到達球・z 床・肘 veto は rsarm_controller 側で常時有効
 - コントローラは放置で眠る → ボタンを一度押せば起きる
+
+## 構成 (コンテナと xr_input ノード)
+
+1 つのイメージ (`Dockerfile`) を 2 つのサービスで使う (`docker-compose.yaml`)。
+
+| サービス | 役目 |
+|----------|------|
+| `cloudxr` | CloudXR ランタイム。`--setup-oob` が USB adb (ホストの adb サーバ) 経由でヘッドセットのブラウザを開き、証明書の受理から CONNECT までを自動で行う。前提は、ホストの `adb devices` にヘッドセットが 1 台、device 状態で見えていること |
+| `xr_input` | dora の動的ノード (`xr_input/xr_input.py`)。`~/.cloudxr` 経由で OpenXR クライアントとしてランタイムにつながり、クラッチテレオペの `tcp_command` を送る。dataflow は `dataflow_rsarm_xr*.yaml` |
+
+`~/.cloudxr` は、ホストと同じ絶対パスでマウントする。`cloudxr.env` にホストのパスが書かれるため。
+
+### xr_input の入出力
+
+ros_for_isaaclab の xr_ros_bridge + clutch_teleop_node を dora に移したもの (位置だけを扱う版)。
+
+| 向き | 名前 | 型 | 相手 | 内容 |
+|------|------|----|------|------|
+| 出力 | `tcp_command` | `TcpCommand` | `rsarm_controller` | TCP の目標位置と、係合しているかどうか |
+| 入力 | `tcp_state` | `TcpState` | `rsarm_controller` | 現在の TCP。係合した瞬間の初期値に使う (届くまでは係合できない) |
+
+- 座標は OpenXR (x 右、y 上、-z 前) からロボット (x 前、y 左、z 上) に変換する。
+- 係合した時点のコントローラの向き (ヨー) をロボットの +x に対応させ、以後は変位を相対的に写す。
+- 構造体の形は `/workspace/skunk_data_format/*.json` (skunk-mimic の `src/data_format`) から実行時に求める。
+  `docker_isaaclab` の `sim_base/skunk_format.py` と同じ考え方で、C++ 側とずれない。
+
+### xr_input の環境変数
+
+| 変数 | 既定 | 内容 |
+|------|------|------|
+| `CLOUDXR_DIR` | `~/.cloudxr` | ランタイムと共有するディレクトリ |
+| `XR_NODE_ID` | `xr_input` | dora のノード id |
+| `XR_RATE_HZ` | 60 | 送信の周期 [Hz] |
+| `XR_POS_SCALE` | 1.5 | 並進のスケール (`docker-compose.yaml` は 0.5 を設定) |
+| `XR_FINE_SCALE` | 0.3 | ファインモードのスケール。切り替えは現在の目標から続けるので跳ばない |
+| `XR_USE_TORSO` | 1 | 1 = コントローラの位置をヘッドセットのヨー基準で測る (首から下げて体ごと向きを変えても、ロボットは動かない) |
+| `XR_CLUTCH_TH` | 0.5 | クラッチ (グリップの握り込み) のしきい値 |
+| `XR_LOCK_Z` | 1 | 1 = z を係合時の高さに固定し、XY の変位だけを反映する (RSARM は高さ一定で使う) |
 
 ## トラブル
 

@@ -1,10 +1,6 @@
 """Isaac Lab config of the flywheel robot: a reaction-wheel inverted pendulum.
 
-Files are in robot_file/fly_wheel (mounted at /workspace/robot_file): flywheel.usd is built once by
-``scripts/build_flywheel_usd.py`` from the part USDs. The base stands on the rounded tip of its foot, 62.4 mm below
-the part origin, and tips over about X (its foot is a 43 mm line along X, so it cannot fall about Y); the wheel
-spins about X on the joint ``wheel`` at the origin, and its reaction torque balances the base. Fallen, the base
-rests on a side corner at about 45 deg.
+How it stands and falls, and where the motor constants come from: flywheel_sim.md「ロボット」.
 """
 
 import os
@@ -21,13 +17,7 @@ FLYWHEEL_DIR = os.environ.get("FLYWHEEL_DIR", "/workspace/robot_file/fly_wheel")
 # tip of the foot below the part origin [m] (lowest point of the base collider)
 FOOT_DEPTH = 0.06235
 
-# wheel motor — identified on the real rig 2026-11-02 (skunk-mimic sysid/flywheel/, fit_result.json in
-# robot_file/fly_wheel/; final structure-matched fit: firmware trapezoid profile reproduced in the
-# model, measured torque as a third residual sensor; rollout rms 7-16 mrad). Earlier much-smaller
-# torque-limit figures (0.38, 1.29 N m) were artifacts of a 2 A bench-supply CC limit and of the
-# firmware acceleration limiter — the real clamp is the 15 A q-current limit x 0.85 N m/A output
-# torque constant. Remaining known unmodeled effects: current-loop lag against back-EMF at >10 Hz
-# and low-speed friction detail — cover with domain randomization, not tighter constants.
+# wheel motor: identified on the real rig (history, and what is not modeled: flywheel_sim.md「ホイールのモータの定数」)
 WHEEL_MAX_TORQUE = 12.75  # [N m]   current clamp 15 A x 0.85 N m/A (8.2 N m demonstrated in-run)
 WHEEL_STALL_TORQUE = 20.0  # [N m]  electrical stall (shapes the DCMotor line only near no-load speed)
 WHEEL_NO_LOAD_SPEED = 30.0  # [rad/s] (firmware velocity_limit is 33)

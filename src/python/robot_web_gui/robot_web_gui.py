@@ -1,26 +1,7 @@
 """robot 操作 GUI ノード (robot_web_gui)。
 
-状態コマンドを送るブラウザ GUI。HTTP で受けた操作を state_command (1 byte)
-として robot_control_manager (RCM) に送り、state_status で現在状態を表示する。
-必ず RCM の状態機械を経由する (motor_commands は送らない)。
-
-  ブラウザ(PC) ──POST /cmd──▶ robot_web_gui (robot) ──state_command──▶ RCM
-                                     ▲───────────── state_status ──────┘
-
-状態表示は必ず受信した state_status 駆動 (fault や watchdog で非同期に OFF に
-落ちるため、自分が送ったコマンドから状態を推測しない)。
-
-RUN ゲート (READY 補間完了まで RUN 不可):
-  RCM は補間進捗を publish しない (state_status は READY のまま) ので、
-  STOP→READY 遷移を観測した時刻から interpolation_time (config) + マージンを
-  経過測定する。RUN は受理されるまで毎 tick 再送 (RCM は未完了 RUN を
-  ログのみで黙って拒否するため)。
-
-robot_config から読むのは、ロボット名と READY の所要時間 (motion_task.interpolation_time) だけ。
-
-環境変数:
-  ROBOT_WEB_GUI_PORT   HTTP ポート (既定 8766。8765=web_monitor)
-  ROBOT_CONFIG         robot_config JSON (必須。相対パスはリポジトリルート基準)
+ブラウザの操作を state_command として RCM に送り、state_status で現在の状態を表示する。
+ボタンと RCM のガード、RUN ゲート、入出力、環境変数は README.md。
 """
 
 import os
@@ -191,9 +172,7 @@ def main():
     serve(Handler, PORT, "robot_web_gui")
     node = Node("robot_web_gui")
     print(f"[robot_web_gui] ready: {ROBOT_NAME} (interp {INTERP_TIME}s)", flush=True)
-    # `for event in node` (無期限 recv) ではなく timeout 付きで回す:
-    # daemon が先に落ちる等でイベントが二度と来なくなっても 0.5s ごとに
-    # Python に制御が戻り、Ctrl-C (KeyboardInterrupt) が効く。
+    # timeout 付きで回す (イベントが来なくなっても Ctrl-C が効く)
     while True:
         event = node.next(timeout=0.5)
         if event is None:

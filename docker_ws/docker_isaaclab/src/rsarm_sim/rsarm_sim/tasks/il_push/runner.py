@@ -12,12 +12,8 @@ from lib.il import protocol
 
 class RemoteRunner:
     """Ask the server for a chunk, follow its first ``execute`` steps (0: as many as the policy was trained to
-    execute), ask again. Each env has its own place in its chunk and its own observation history (after a reset:
-    the first observation repeated, as the policy saw the start of a demo).
-
-    ``step(obs)`` returns the policy's action for the next step (N, len(info["action"])); ``reset(ids)`` starts the
-    envs that were reset afresh. No latency: the sim waits for the answer, where the real robot's node
-    (src/python/rsarm_policy) drops the steps that went by meanwhile.
+    execute), ask again. ``step(obs)`` returns the policy's action for the next step (N, len(info["action"]));
+    ``reset(ids)`` starts the envs that were reset afresh. Per-env state and latency: rsarm_sim.md「il_push」.
     """
 
     def __init__(self, sock: socket.socket, info: dict, num_envs: int, device, execute: int = 0):

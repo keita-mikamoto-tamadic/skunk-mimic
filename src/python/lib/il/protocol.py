@@ -1,23 +1,7 @@
 """方策サーバー (lerobot_ws/policy_server.py) との通信形式。
 
-方策のライブラリ (LeRobot) は別の Python 環境にしか入らないので、方策はサーバーが動かし、ソケットで配る。
-相手は実行ノード (src/python/rsarm_policy) とシム (rsarm_sim の il_play.py)。
-
-どちら向きも: ヘッダの長さ 4 バイト (ビッグエンディアン)、JSON のヘッダ、ヘッダに ``shape`` があれば float32 の本体、
-``image_shape`` があれば続けて uint8 の本体。
-
-    サーバー → クライアント (接続時)   {"n_obs_steps", "n_action_steps", "max_steps", "obs_dim", "name", "demos": [...],
-                                      "image": null か {"width", "height", "source": [width, height]},
-                                      "task", "action": [成分の名前], "state_terms", "env_terms"}
-                                     (task 以降は古いサーバーには無い。無ければ push / goal_x, goal_y)
-    クライアント → サーバー           {"shape": [N, n_obs_steps, obs_dim]}   直近の観測、古い順 (N 環境ぶん)
-                                     任意 "steps": 返してほしいステップ数 (max_steps まで。既定は n_action_steps)
-                                     "image" のある方策には "image_shape": [N, n_obs_steps, height, width, 3]
-                                     = そのステップの画像、RGB (image.scale_image を通したもの)
-    サーバー → クライアント           {"shape": [N, steps, len(action)]}     次のステップからの行動
-
-観測はタスクの観測ベクトルそのまま (方策が読む項はサーバーが抜き出す)。行動は絶対値。サーバーは要求の間に
-何も覚えない: どの環境が計画の何歩目にいるか、その前に何を見たかは、クライアントが持つ。
+どちら向きも: ヘッダの長さ 4 バイト (ビッグエンディアン)、JSON のヘッダ、float32 の本体 (``shape``)、uint8 の本体
+(``image_shape``)。ヘッダの中身と、サーバーが状態を持たない約束は il.md「方策サーバーとの通信形式」。
 """
 
 from __future__ import annotations

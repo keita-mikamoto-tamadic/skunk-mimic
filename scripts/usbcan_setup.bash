@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 # PEAK-System PCAN-USB FD (0c72:0012) を SocketCAN (CAN-FD 1M/5M) として起動する。
-#
-# カーネル標準の peak_usb ドライバで canX として見えるので、追加ドライバは不要。
-# インターフェース名は引数で指定、省略時は peak_usb に紐づく netdev を自動検出する。
+# カーネル標準の peak_usb ドライバを使う (追加ドライバ不要)。
 #
 # 使い方:
 #   bash usbcan_setup.bash          # PCAN-USB FD を自動検出して UP
 #   bash usbcan_setup.bash can0     # インターフェース指定
 #   bash usbcan_setup.bash can0 down
 #
-# ビットレートは 1Mbps 名目 / 5Mbps データ。
-# クロック 80MHz のため名目は 0.8 を取れるが、データ 5Mbps は 16tq しかなく
-# dsample-point はドライバが 0.750 を自動選択する (PCAN-M.2 と同じ挙動で実績あり)。
+# データ側のサンプルポイントは 0.8 を指定しても 0.750 になる (80 MHz クロックで 16 tq/bit。0.750 で実績あり。
+# 理由は scripts/pcan_setup.md「ビットタイミング」)
 
 set -euo pipefail
 

@@ -1,11 +1,7 @@
 """Build the RSARM assembly USD (robot_file/rsarm_v0/rsarm.usd) and the table wrapper (table.usd) from the part USDs.
 Run once after parts change.
 
-Parts (mesh/, mm, Z up, part-local frame) are referenced as they are, collision included, except that a drawn
-mesh that is also a collider is split into the visual mesh and a guide-purpose collision copy (see
-sim_base.usd_build.split_visual_colliders). The split is written into one layer per part (parts/<link>.usd), and
-rsarm.usd references those as instanceable (sim_base.usd_build.write_part_layer). The CSVs (Fusion 360 properties)
-give only each part's position ("World X,Y,Z" = joint position) and its mass properties.
+Design notes: README.md, "Isaac Lab 用の USD / URDF".
 
     python build_rsarm_usd.py [--dir /workspace/robot_file/rsarm_v0]
 """

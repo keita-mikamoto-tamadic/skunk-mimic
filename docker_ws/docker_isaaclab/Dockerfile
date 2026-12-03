@@ -1,11 +1,5 @@
 # Isaac Lab runtime for isaaclab_ws: the Isaac Lab image plus dora for the dora bridge (sim_base/dora_bridge.py).
-#
-# The base is built on the IsaacLab side:  cd ~/IsaacLab && ./docker/container.py build base
-# then here:                                 docker compose build
-#
-# dora is skunk-mimic's pinned commit (its docs/dora-upgrade.md): every node and daemon of a dataflow must run the
-# same commit, or the dora-message serialization does not match and the node cannot register. The commit is not on
-# PyPI, so the CLI and the Python node API are built from source.
+# Build order, and why dora is built from source at skunk-mimic's pinned commit: README.md (「ビルドと起動」「dora ブリッジ」).
 ARG DORA_COMMIT=fd1f050b48d8dd943c1764e8e73631e8c310866b
 
 # glibc 2.36 here <= 2.39 of the Ubuntu 24.04 base, so the binary and the wheel run there

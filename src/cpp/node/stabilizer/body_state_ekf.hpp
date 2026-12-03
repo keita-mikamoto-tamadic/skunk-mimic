@@ -1,12 +1,8 @@
 #pragma once
 #include "kalman_filter/kalman_filter.h"
 
-// ボディ並進状態推定KF
-// 状態: x = [p, v]  (位置, 速度)
-// 入力: u = [ax_forward]  (重力除去済み前方加速度)
-// 観測: z = [v_body]
-//   v_body = r*(ω_avg + φ̇) + L*cos(φ)*φ̇  (ω はエンコーダ = 車体相対なので
-//            対地では φ̇ が加わる。+ ピッチで重心が動く分。φ̇ = -gy: main.cpp 参照)
+// 車体の並進状態の推定 (カルマンフィルタ)。状態 [p, v]、入力 ax_forward、観測 v_body。
+// 観測の式は stabilizer.md「並進速度の推定 (EKF)」
 class BodyStateEkf {
 public:
     static constexpr size_t DIM_X = 2;  // [p, v]
