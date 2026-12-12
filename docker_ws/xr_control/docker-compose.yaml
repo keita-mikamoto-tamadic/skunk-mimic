@@ -29,7 +29,7 @@ services:
     network_mode: host
     environment:
       - CLOUDXR_DIR=${HOME}/.cloudxr
-      - XR_POS_SCALE=0.5
+      - XR_POS_SCALE=0.8
       # ほかの XR_* は README.md「xr_input の環境変数」
     volumes:
       - ${HOME}/.cloudxr:${HOME}/.cloudxr
