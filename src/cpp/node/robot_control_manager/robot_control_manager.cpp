@@ -20,6 +20,14 @@ constexpr double kFfStaleSec = 0.1;
 // gain_command で設定できる kp / kd scale の上限 (下限は 0)。run_command のゲインには掛けない
 constexpr double kGainScaleMax = 2.0;
 
+// ready_by_run_command 指定時: 通した run_command が全軸で initial_position からこれ以内 [rad]、
+// 速度参照がこれ以内 [rad/s] なら、READY の移動完了とする
+constexpr double kReadyArriveTol = 1e-6;
+// 同: 移動中に出す進捗の上限 (1.0 は完了の意味なので、着くまでは届かせない)
+constexpr double kReadyProgressCap = 0.99;
+// 同: READY に入ってから run_command がこの秒数届かなければ、待っていることをログに出す (1 回)
+constexpr double kReadyWaitLogSec = 1.0;
+
 // RCM がこの config で安全に動けるかを起動時に確かめる。満たさなければ例外。
 void ValidateConfig(const RobotConfig& config) {
     const bool host = config.fixed_motor_state.has_value();
@@ -39,6 +47,12 @@ void ValidateConfig(const RobotConfig& config) {
     if (host && *config.fixed_motor_state != MotorState::PURE_IMPEDANCE) {
         throw std::runtime_error(
             who + "\"fixed_motor_state\" must be \"PURE_IMPEDANCE\" (the only supported value)");
+    }
+
+    if (config.ready_by_run_command && !host) {
+        // 既定方式の READY はモータ側のプロファイルに任せる。外から軌道を入れる経路は無い
+        throw std::runtime_error(
+            who + "\"ready_by_run_command\" needs \"fixed_motor_state\"");
     }
 
     for (const auto& ax : config.axes) {
@@ -223,6 +237,11 @@ RcmReject RobotControlManager::ApplyStateCommand(StateCommand cmd) {
                     commands_[i].kv_scale = config_.axes[i].kd_scale;
                 }
                 AdoptCommandedGains();  // READY は既定値のゲインで動かす
+                // ready_by_run_command: この READY に入ってから届いた run_command だけを通す
+                run_command_fresh_ = false;
+                run_command_rejected_ = false;
+                run_command_age_ = 0.0;
+                ready_wait_ = 0.0;
                 state_ = State::READY;
                 return RcmReject::NONE;
             }
@@ -353,8 +372,9 @@ const char* RobotControlManager::CheckRunCommand(
 
 void RobotControlManager::UpdateRunCommand(const std::vector<AxisRef>& run_command) {
     // RUN 以外で届いたものは捨てる。保持しておくと、次に RUN へ入った瞬間に
-    // 前回の RUN の最後の指令 (車輪の速度など) が流れてしまう
-    if (state_ != State::RUN) return;
+    // 前回の RUN の最後の指令 (車輪の速度など) が流れてしまう。
+    // 例外は ready_by_run_command 指定時の READY の移動中 (移動そのものを run_command で受ける)
+    if (state_ != State::RUN && !ReadyPassThrough()) return;
     if (run_command.size() != config_.axes.size()) return;
     if (host_trajectory_) {
         // フレーム単位で確かめ、1 軸でも通せなければ全体を捨てる (直前の指令を出し続ける)
@@ -466,6 +486,10 @@ bool RobotControlManager::IsReadyComplete() const {
     return interp_progress_ >= 1.0;
 }
 
+bool RobotControlManager::ReadyPassThrough() const {
+    return config_.ready_by_run_command && state_ == State::READY && !IsReadyComplete();
+}
+
 RcmStatus RobotControlManager::GetStatus() const {
     RcmStatus s{};
     s.state = static_cast<uint8_t>(state_);
@@ -476,9 +500,10 @@ RcmStatus RobotControlManager::GetStatus() const {
     s.fault_axis = fault_axis_;
     s.fault_code = fault_code_;
     s.flags = 0;
-    if (state_ == State::RUN && run_command_fresh_) s.flags |= rcm_flag::kPassThrough;
+    const bool passing = state_ == State::RUN || ReadyPassThrough();
+    if (passing && run_command_fresh_) s.flags |= rcm_flag::kPassThrough;
     if (host_trajectory_ && FfFresh()) s.flags |= rcm_flag::kFfFresh;
-    if (state_ == State::RUN && run_command_rejected_) s.flags |= rcm_flag::kRunCommandRejected;
+    if (passing && run_command_rejected_) s.flags |= rcm_flag::kRunCommandRejected;
     if (hold_pending_) s.flags |= rcm_flag::kHoldPending;
     if (gain_command_rejected_) s.flags |= rcm_flag::kGainCommandRejected;
     s.trip_mask = trip_mask_;
@@ -511,8 +536,9 @@ void RobotControlManager::Step(double dt) {
 
     // run_command の途絶 (config の run_command_timeout、0 = 無効)。パススルーを始めた後に
     // 途絶えたら STOP へ落とす: 出している最後の指令が速度やトルクだと出し続けてしまう。
-    // RUN に入って最初の 1 件を待っている間は READY の最終姿勢を保持しているので対象外
-    if (state_ == State::RUN && run_command_fresh_) {
+    // RUN に入って最初の 1 件を待っている間は READY の最終姿勢を保持しているので対象外。
+    // ready_by_run_command 指定時の READY の移動中も同じ扱い (速度参照を持ったまま止まらないように)
+    if ((state_ == State::RUN || ReadyPassThrough()) && run_command_fresh_) {
         run_command_age_ += dt;
         if (config_.run_command_timeout > 0.0 &&
             run_command_age_ > config_.run_command_timeout) {
@@ -635,6 +661,10 @@ void RobotControlManager::StepHostTrajectory(double dt) {
             break;
 
         case State::READY: {
+            if (config_.ready_by_run_command) {
+                StepReadyByRunCommand(dt);
+                break;
+            }
             // 最小ジャーク (始点・終点で速度・加速度 0)。先に進めてから出すので、
             // IsReadyComplete() が真になる tick には initial_position そのものを出している
             if (interp_progress_ < 1.0) {
@@ -697,4 +727,63 @@ void RobotControlManager::StepHostTrajectory(double dt) {
             }
             break;
     }
+}
+
+// ready_by_run_command 指定時の READY: 移動は run_command を出すノードが作り、RCM は位置と速度参照だけを通す
+// (ゲインと FF トルクは RCM のもの)。着いたかどうかは RCM が initial_position と比べて決める。
+// 届くまでは保持中の指令位置のまま、着いた後は initial_position を出し続ける (README.md「READY を run_command で動かす」)
+void RobotControlManager::StepReadyByRunCommand(double dt) {
+    const auto& axes = config_.axes;
+
+    if (!IsReadyComplete() && !run_command_fresh_) {
+        // まだ 1 件も通していない: 保持したまま待つ
+        if (ready_wait_ < kReadyWaitLogSec && ready_wait_ + dt >= kReadyWaitLogSec) {
+            std::cerr << "READY: no run_command yet (ready_by_run_command: the node that sends "
+                         "run_command moves the robot to initial_position) -> holding" << std::endl;
+        }
+        ready_wait_ += dt;
+        for (size_t i = 0; i < axes.size(); i++) commands_[i].ref_val_1 = 0.0;
+    } else if (!IsReadyComplete()) {
+        // UpdateRunCommand で検証済みのフレーム。位置は機械リミットに収める (RUN のパススルーと同じ)
+        bool arrived = true;
+        double remain2 = 0.0, total2 = 0.0;
+        for (size_t i = 0; i < axes.size(); i++) {
+            const auto& ax = axes[i];
+            double position = run_command_[i].ref_val;
+            double velocity = run_command_[i].ref_val_1;
+            if (position > ax.mech_lim_max) {
+                position = ax.mech_lim_max;
+                velocity = 0.0;
+            } else if (position < ax.mech_lim_min) {
+                position = ax.mech_lim_min;
+                velocity = 0.0;
+            }
+            commands_[i].ref_val = position;
+            commands_[i].ref_val_1 = velocity;
+            const double remain = position - ax.initial_position;
+            const double total = start_positions_[i] - ax.initial_position;
+            arrived = arrived && std::abs(remain) <= kReadyArriveTol &&
+                      std::abs(velocity) <= kReadyArriveTol;
+            remain2 += remain * remain;
+            total2 += total * total;
+        }
+        if (arrived) {
+            interp_progress_ = 1.0;
+        } else {
+            // 進捗 = 関節空間で残りの距離が縮んだ割合 (表示用。経路は run_command 側が決める)
+            interp_progress_ = (total2 > 0.0)
+                ? std::clamp(1.0 - std::sqrt(remain2 / total2), 0.0, kReadyProgressCap)
+                : 0.0;
+        }
+    }
+
+    if (IsReadyComplete()) {
+        // 着いた後は RCM が持つ。以後の run_command は RUN に入るまで見ない
+        for (size_t i = 0; i < axes.size(); i++) {
+            commands_[i].ref_val = axes[i].initial_position;
+            commands_[i].ref_val_1 = 0.0;
+        }
+    }
+    for (size_t i = 0; i < axes.size(); i++) commands_[i].ref_val_2 = ff_torque_[i];
+    ApplyGainSet();
 }

@@ -100,7 +100,8 @@ Eigen::VectorXd FrameIk::GravityTorque(const Eigen::VectorXd& q) {
 }
 
 double FrameIk::Step(const Eigen::Vector3d& target, Eigen::VectorXd& q,
-                     double max_step, double damping) {
+                     double max_step, double damping,
+                     const Eigen::VectorXd* q_rest, double rest_gain) {
     SetQ(q);
     // フレーム位置 + ヤコビアン (LOCAL_WORLD_ALIGNED = world 軸基準の並進行)
     pinocchio::forwardKinematics(model_, data_, q_full_);
@@ -117,7 +118,13 @@ double FrameIk::Step(const Eigen::Vector3d& target, Eigen::VectorXd& q,
     // Δq = Jᵀ (J Jᵀ + λI)⁻¹ r — 3x3 の逆なので関節数によらず安価。
     // λ は特異姿勢 (伸び切り等) 近くでステップが暴れないための減衰
     const Eigen::Matrix3d A = J * J.transpose() + damping * Eigen::Matrix3d::Identity();
-    Eigen::VectorXd dq = J.transpose() * A.ldlt().solve(r);
+    const auto A_ldlt = A.ldlt();
+    Eigen::VectorXd dq = J.transpose() * A_ldlt.solve(r);
+    if (q_rest != nullptr && rest_gain > 0.0) {
+        // 余った自由度 (フレーム位置を動かさない向き) だけで q_rest へ寄せる
+        const Eigen::VectorXd z = rest_gain * (*q_rest - q);
+        dq += z - J.transpose() * A_ldlt.solve(J * z);
+    }
 
     const double norm = dq.norm();
     if (norm > max_step) dq *= max_step / norm;

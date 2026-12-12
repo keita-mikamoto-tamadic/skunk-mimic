@@ -19,7 +19,7 @@ BOX_RESET_X = (0.10, 0.27)
 BOX_RESET_Y = (-0.18, 0.09)
 BOX_RESET_R = 0.26          # 肩中心 P からの最大距離 [m] (到達円に 3 cm マージン)
 BOX_RESET_TCP_CLEAR = 0.08  # ホーム位置の TCP からの最小距離 [m] (重なりスポーン防止)
-HOME_TCP_XY = (0.199, -0.045)
+HOME_TCP_XY = (0.03, -0.105)
 SHOULDER_XY = (0.0, -0.045)
 
 

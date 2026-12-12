@@ -732,6 +732,16 @@ bool CheckArmValidation(const RobotConfig& arm) {
   auto init_outside = arm;
   init_outside.axes[1].initial_position = init_outside.axes[1].mech_lim_max + 0.1;
   ok &= Check(ConfigureThrows(init_outside), "arm: initial_position outside the range is rejected");
+
+  // ready_by_run_command は fixed_motor_state 指定時だけ (同じ config でこのキーだけが違う)
+  auto profiled = arm;
+  profiled.protocol = "moteus";
+  profiled.fixed_motor_state.reset();
+  profiled.ready_by_run_command = false;
+  auto profiled_by_command = profiled;
+  profiled_by_command.ready_by_run_command = true;
+  ok &= Check(!ConfigureThrows(profiled) && ConfigureThrows(profiled_by_command),
+              "arm: ready_by_run_command without fixed_motor_state is rejected");
   return ok;
 }
 
@@ -1097,8 +1107,133 @@ bool CheckArmGain(const RobotConfig& arm) {
   return ok;
 }
 
-bool CheckArm(const RobotConfig& arm) {
+// ready_by_run_command: READY の移動は run_command で受け、到達は RCM が initial_position と比べて決める。
+bool CheckArmReadyByRunCommand(const RobotConfig& arm) {
   bool ok = true;
+  const int limit_ticks = static_cast<int>(arm.run_command_timeout / kArmDt);
+  const auto status = [](const ArmRig& r) { return r.sm.GetStatus(); };
+  // 保持位置 start から initial_position へ割合 u まで進んだ位置のフレーム (ゲイン・FF は通らない値を入れておく)
+  const auto frame_at = [&](const ArmRig& r, const std::vector<double>& start, double u, double vel) {
+    auto f = r.Frame(0.0, vel, 3.0, 1.7, 0.3);
+    for (size_t i = 0; i < r.n(); ++i) {
+      f[i].ref_val = start[i] + (arm.axes[i].initial_position - start[i]) * u;
+    }
+    return f;
+  };
+
+  ArmRig r(arm);
+  r.Tick(1);
+  r.Cmd(StateCommand::SERVO_ON);
+  r.Tick(1);
+  std::vector<AxisFeedforward> ff(r.n());
+  for (size_t i = 0; i < r.n(); ++i) ff[i].torque = 0.1 * (i + 1);
+  r.sm.UpdateFfTorque(ff);
+  std::vector<double> start(r.n());
+  for (size_t i = 0; i < r.n(); ++i) start[i] = r.Out(i).ref_val;
+
+  // READY に入っても RCM は動かさない。run_command が届くまで保持 (途絶の対象外)
+  ok &= Check(r.Cmd(StateCommand::READY) == RcmReject::NONE, "arm ready-by-command: READY accepted");
+  r.Tick(limit_ticks * 3);
+  bool holding = r.sm.GetState() == State::READY && !r.sm.IsReadyComplete() &&
+                 !r.Flag(rcm_flag::kPassThrough) && status(r).progress == 0.0;
+  for (size_t i = 0; i < r.n(); ++i) {
+    holding = holding && r.Out(i).ref_val == start[i] && r.Out(i).ref_val_1 == 0.0;
+  }
+  ok &= Check(holding, "arm ready-by-command: holds the start position until a run_command arrives");
+  ok &= Check(r.Cmd(StateCommand::RUN) == RcmReject::READY_NOT_DONE,
+              "arm ready-by-command: RUN rejected before the move");
+
+  // 最初のフレームは保持位置の近くから (RUN の入口と同じ検証)
+  r.sm.UpdateRunCommand(frame_at(r, start, 0.5, 0.0));
+  r.Tick(1);
+  ok &= Check(r.Flag(rcm_flag::kRunCommandRejected) && r.Out(0).ref_val == start[0],
+              "arm ready-by-command: the first frame must start near the held position");
+
+  // 位置と速度参照だけが通る。ゲインは config の値、FF トルクは ff_torque 入力のまま
+  const int steps = 200;
+  bool follows = true, in_progress = true;
+  double last_progress = 0.0;
+  for (int k = 1; k < steps; ++k) {
+    const double u = static_cast<double>(k) / steps;
+    r.sm.UpdateRunCommand(frame_at(r, start, u, 0.2));
+    r.Tick(1);
+    const double progress = status(r).progress;
+    in_progress = in_progress && !r.sm.IsReadyComplete() && status(r).ready_done == 0 &&
+                  progress >= last_progress && progress < 1.0 && r.Flag(rcm_flag::kPassThrough);
+    last_progress = progress;
+    for (size_t i = 0; i < r.n(); ++i) {
+      follows = follows &&
+                Near(r.Out(i).ref_val, start[i] + (arm.axes[i].initial_position - start[i]) * u, 1e-12) &&
+                r.Out(i).ref_val_1 == 0.2 && r.Out(i).ref_val_2 == ff[i].torque &&
+                r.Out(i).kp_scale == arm.axes[i].kp_scale && r.Out(i).kv_scale == arm.axes[i].kd_scale &&
+                r.Out(i).motor_state == MotorState::PURE_IMPEDANCE;
+    }
+  }
+  ok &= Check(follows, "arm ready-by-command: passes position and velocity, keeps its own gains and ff_torque");
+  ok &= Check(in_progress && last_progress > 0.9,
+              "arm ready-by-command: not complete while moving, progress follows the remaining distance");
+
+  // initial_position に着いていても、速度参照が残っている間は完了にしない
+  r.sm.UpdateRunCommand(frame_at(r, start, 1.0, 0.2));
+  r.Tick(1);
+  ok &= Check(!r.sm.IsReadyComplete(), "arm ready-by-command: not complete with a velocity reference left");
+
+  // 着いた (位置 = initial_position、速度参照 0) → 完了。以後は RCM が initial_position を出す
+  r.sm.UpdateRunCommand(frame_at(r, start, 1.0, 0.0));
+  r.Tick(1);
+  bool done = r.sm.IsReadyComplete() && status(r).ready_done == 1 && status(r).progress == 1.0 &&
+              !r.Flag(rcm_flag::kPassThrough);
+  for (size_t i = 0; i < r.n(); ++i) {
+    done = done && r.Out(i).ref_val == arm.axes[i].initial_position && r.Out(i).ref_val_1 == 0.0;
+  }
+  ok &= Check(done, "arm ready-by-command: complete once the command is at initial_position at rest");
+  r.sm.UpdateRunCommand(frame_at(r, start, 0.99, 0.2));
+  r.Tick(limit_ticks * 3);
+  ok &= Check(r.sm.GetState() == State::READY && r.Out(0).ref_val == arm.axes[0].initial_position &&
+              r.Out(0).ref_val_1 == 0.0,
+              "arm ready-by-command: after completion run_command is ignored, no timeout");
+
+  // RUN: READY の間に届いたフレームは持ち越さない
+  ok &= Check(r.Cmd(StateCommand::RUN) == RcmReject::NONE, "arm ready-by-command: RUN accepted after completion");
+  r.Tick(3);
+  ok &= Check(!r.Flag(rcm_flag::kPassThrough) && r.Out(0).ref_val == arm.axes[0].initial_position,
+              "arm ready-by-command: RUN holds until a run_command of its own");
+
+  // 移動中に run_command が途絶えたら STOP (速度参照を持ったまま止まらない)
+  ArmRig t(arm);
+  t.Tick(1);
+  t.Cmd(StateCommand::SERVO_ON);
+  t.Tick(1);
+  for (size_t i = 0; i < t.n(); ++i) start[i] = t.Out(i).ref_val;
+  t.Cmd(StateCommand::READY);
+  t.sm.UpdateRunCommand(frame_at(t, start, 0.01, 0.2));
+  t.Tick(limit_ticks - 2);
+  ok &= Check(t.sm.GetState() == State::READY, "arm ready-by-command: still READY within the timeout");
+  const double last = t.Out(0).ref_val;
+  t.Tick(5);
+  ok &= Check(t.sm.GetState() == State::STOP &&
+              t.sm.GetStatus().cause == static_cast<uint8_t>(RcmCause::RUN_COMMAND_TIMEOUT) &&
+              t.Out(0).ref_val == last && t.Out(0).ref_val_1 == 0.0,
+              "arm ready-by-command: STOP at the last command when run_command stops mid-move");
+
+  // STOP から READY をやり直す: 前の READY のフレームは使わず、保持位置で待つ
+  ok &= Check(t.Cmd(StateCommand::READY) == RcmReject::NONE, "arm ready-by-command: READY again from STOP");
+  t.Tick(5);
+  ok &= Check(t.Out(0).ref_val == last && !t.Flag(rcm_flag::kPassThrough),
+              "arm ready-by-command: a new READY waits for a new run_command");
+  return ok;
+}
+
+bool CheckArm(const RobotConfig& real) {
+  bool ok = true;
+  // 実物の rsarm_v0.json は READY の移動を rsarm_controller に任せる (TCP の直線)。
+  // RCM が自分で作る READY を見る確認は、このキーだけ外した config で行う
+  ok &= Check(real.ready_by_run_command, "arm: rsarm config sets ready_by_run_command");
+  auto with_command = real;
+  with_command.ready_by_run_command = true;
+  ok = CheckArmReadyByRunCommand(with_command) && ok;
+  auto arm = real;
+  arm.ready_by_run_command = false;
   ok = CheckArmValidation(arm) && ok;
   ok = CheckArmGain(arm) && ok;
   ok = CheckArmServoOn(arm) && ok;
@@ -1150,6 +1285,7 @@ std::vector<std::string> DumpConfig(const RobotConfig& c) {
                 (c.fixed_motor_state ? std::to_string(static_cast<int>(*c.fixed_motor_state))
                                    : std::string("none")));
   out.push_back("run_command_timeout=" + Num(c.run_command_timeout));
+  out.push_back("ready_by_run_command=" + std::to_string(c.ready_by_run_command ? 1 : 0));
   out.push_back("controller=" + c.controller);
   out.push_back("model_mjcf=" + c.model_mjcf);
   out.push_back("model_urdf=" + c.model_urdf);

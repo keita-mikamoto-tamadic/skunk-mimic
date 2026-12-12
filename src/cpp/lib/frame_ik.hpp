@@ -33,9 +33,12 @@ public:
                         Eigen::Vector3d* out);
 
     // 減衰付き LS 1 反復: q を target へ近づけて更新し、更新前の残差ノルム [m] を返す。
-    // ステップは max_step [rad] でクランプ、各関節はモデルのリミットでクランプ
+    // ステップは max_step [rad] でクランプ、各関節はモデルのリミットでクランプ。
+    // q_rest を渡すと、余った自由度 (フレーム位置に効かない向き) を q_rest へ寄せる項を足す:
+    //   Δq += (I − Jᵀ (J Jᵀ + λI)⁻¹ J) · rest_gain · (q_rest − q)      (rest_gain: 1 反復で縮める割合 0..1)
     double Step(const Eigen::Vector3d& target, Eigen::VectorXd& q,
-                double max_step = 0.05, double damping = 1e-4);
+                double max_step = 0.05, double damping = 1e-4,
+                const Eigen::VectorXd* q_rest = nullptr, double rest_gain = 0.0);
 
     // q (joints 順) で姿勢を保持するのに要る重力トルク [Nm] (joints 順、モデルの関節の向き)。
     // モデルの質量・重心 (URDF の <inertial>) から計算する

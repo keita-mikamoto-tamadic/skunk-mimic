@@ -39,7 +39,7 @@ SUCCESS_STEPS = 25
 # box spawn: clear of the goal and of the tcp's start (the cube's half diagonal + the tcp sphere + margin) [m]
 SPAWN_MIN_GOAL_DISTANCE = 0.07
 SPAWN_MIN_TCP_DISTANCE = BLUE_BOX_SIZE / 2 * 2**0.5 + push.TCP_RADIUS + 0.005
-TCP_START_XY = (0.199, -0.045)  # tcp of the default pose
+TCP_START_XY = (0.03, -0.105)  # tcp of the default pose
 
 
 # ---- observations (the terms of OBS_TERMS not already in tasks/push) ------------------------------------------------

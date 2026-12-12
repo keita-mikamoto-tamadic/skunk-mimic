@@ -7,7 +7,8 @@
 // ステートマシン + 安全ゲート (dora 非依存)。main.cpp がイベントを渡し、GetCommands() を
 // motor_commands として送る。robot_control_manager_test.cpp が同じ順序で駆動して確かめる。
 // RCM が自分で作る指令 (STOP の保持・READY の移動) の作り方は fixed_motor_state の有無で 2 通り
-// (README.md「ステートマシン」)。RUN の中身 (制御則) は持たず、外のノードが run_command で入れる
+// (README.md「ステートマシン」)。RUN の中身 (制御則) は持たず、外のノードが run_command で入れる。
+// ready_by_run_command 指定時は READY の移動も run_command で受ける (到達の判定は RCM)
 class RobotControlManager {
 public:
     RobotControlManager();
@@ -57,6 +58,9 @@ private:
     void ApplyGainSet();
     void StepMotorProfiled(double dt);   // fixed_motor_state 未指定
     void StepHostTrajectory(double dt);  // fixed_motor_state 指定
+    void StepReadyByRunCommand(double dt);  // 同、ready_by_run_command 指定時の READY
+    // ready_by_run_command 指定時の READY の移動中か (run_command を通す)
+    bool ReadyPassThrough() const;
     // fixed_motor_state 指定時: run_command を通してよいか。だめなら理由 (ログ用) を返す
     const char* CheckRunCommand(const std::vector<AxisRef>& run_command) const;
     bool FfFresh() const;
@@ -69,7 +73,8 @@ private:
     // 各軸のコマンド（メンバ変数として保持）
     std::vector<AxisRef> commands_;
 
-    // READY の補間: 進捗 0..1 (経過時間 / interpolation_time) と開始位置
+    // READY の補間: 進捗 0..1 (経過時間 / interpolation_time) と開始位置。
+    // ready_by_run_command 指定時の進捗は残り距離の割合で、1.0 にするのは到達を確かめたときだけ
     double interp_progress_;
     std::vector<double> start_positions_;
 
@@ -81,7 +86,7 @@ private:
 
     // RUN 用: 外部ノードからのコマンド
     std::vector<AxisRef> run_command_;
-    bool run_command_fresh_;          // 今の RUN に入ってから run_command を受けたか
+    bool run_command_fresh_;          // 今の RUN (ready_by_run_command 指定時は READY も) に入ってから run_command を受けたか
     double run_command_age_ = 0.0;    // 最後に通した run_command からの経過時間 [s]
     bool run_command_rejected_ = false;  // 直近に届いた run_command を通さなかった
 
@@ -102,6 +107,7 @@ private:
     bool hold_pending_ = false;       // SERVO_ON 後、次の motor_status で保持位置を固定するのを待っている
     std::vector<double> ff_torque_;   // ff_torque 入力 (クランプ済み、未受信は 0)
     double ff_age_;                   // 最後に ff_torque を受けてからの経過時間 [s]
+    double ready_wait_ = 0.0;         // ready_by_run_command: READY に入ってから run_command を待っている時間 [s]
 
     // GetStatus() 用の記録
     RcmCause cause_ = RcmCause::NONE;          // 自分で状態を変えた直近の理由

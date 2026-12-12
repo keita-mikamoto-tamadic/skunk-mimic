@@ -100,10 +100,12 @@ int main() {
 
     assert(!config.fixed_motor_state);            // mimic: 未指定 (モータ側プロファイル)
     assert(config.run_command_timeout == 0.0);  // 未指定 → 無効
+    assert(!config.ready_by_run_command);       // 未指定 → READY の移動は RCM が作る
     {
         auto arm = robot_config::LoadFromFile("../../../robot_config/rsarm_v0.json");
         assert(arm.fixed_motor_state && *arm.fixed_motor_state == MotorState::PURE_IMPEDANCE);
         assert(arm.run_command_timeout == 0.1);
+        assert(arm.ready_by_run_command);             // READY の移動は rsarm_controller (TCP の直線)
         assert(arm.axes[0].kp_scale == 0.8);
         assert(arm.grav_scale == 0.8);
         assert(arm.model_urdf == "robot_file/rsarm_v0/rsarm.urdf");
@@ -149,6 +151,8 @@ int main() {
                        "fixed_motor_state"));  // MotorState 名でない
     assert(ParseThrows(Config(Axis("a0", 1), Parts{.task = R"(, "run_command_timeout": -1.0)"}),
                        "run_command_timeout"));
+    assert(ParseThrows(Config(Axis("a0", 1), Parts{.task = R"(, "ready_by_run_command": 1)"}),
+                       "ready_by_run_command"));  // true / false だけ
     // ready_hold: MotorState 名でない / キー不足 / 余計なキー
     assert(ParseThrows(OneAxis(R"(, "ready_hold": {"motor_state": "SPIN", "kp_scale": 0.0, "kd_scale": 20.0})")));
     assert(ParseThrows(OneAxis(R"(, "ready_hold": {"motor_state": "VELOCITY", "kp_scale": 0.0})"), "kd_scale"));

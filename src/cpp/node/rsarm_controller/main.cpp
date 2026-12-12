@@ -1,4 +1,4 @@
-// rsarm_controller: RSARM の RUN の中身 (TCP 直交空間テレオペ / debug / debug-sin) と重力補償。
+// rsarm_controller: RSARM の RUN の中身 (TCP 直交空間テレオペ / debug / debug-sin)、READY の移動、重力補償。
 // 状態は RCM が持ち、このノードは state_status に従って run_command と ff_torque を出す。
 // 入出力・環境変数・作業空間の制限は rsarm_controller.md
 #include <algorithm>
@@ -19,6 +19,7 @@
 #include "../../lib/command_data_format.hpp"
 #include "../../lib/sensor_data_format.hpp"
 #include "../../lib/enum_def.hpp"
+#include "tcp_homing.hpp"
 
 namespace {
 
@@ -31,7 +32,7 @@ constexpr const char* kInputPolicyCommand = "policy_command";  // 方策 (1 周�
 constexpr const char* kInputHomeCommand = "home_command";  // GUI の初期姿勢ボタン (再ホーミング)
 constexpr const char* kInputArmCommand = "arm_command";    // foctive_robot_gui の操作 (ArmCommand)
 constexpr const char* kInputGainCommand = "gain_command";  // 同 ゲイン (AxisGain[]。RCM と同じものを受ける)
-constexpr const char* kOutputRunCommand = "run_command";   // RUN 中の指令 → RCM
+constexpr const char* kOutputRunCommand = "run_command";   // RUN 中の指令と READY の移動 → RCM
 constexpr const char* kOutputFfTorque = "ff_torque";       // 重力補償トルク → RCM (STOP / READY 用)
 constexpr const char* kOutputTcpState = "tcp_state";    // GUI 描画用 (約 100 Hz に間引き)
 constexpr const char* kOutputArmStatus = "arm_status";  // foctive_robot_gui 表示用 (~20 Hz)
@@ -227,6 +228,20 @@ int main() {
   Eigen::VectorXd a_cmd = Eigen::VectorXd::Zero(n);   // 同 加速度 (debug 軌道の再計画用)
   Eigen::VectorXd init_pos(n);
   for (int i = 0; i < n; ++i) init_pos[i] = config.axes[i].initial_position;
+  // 初期姿勢への移動 (READY / home_command): TCP を init_tcp へ直線で運ぶ IK
+  // (rsarm_controller.md「初期姿勢への移動」)
+  const Eigen::Vector3d init_tcp = ik.FramePos(init_pos);
+  TcpHoming home_move;
+  // READY の移動 (robot_config の ready_by_run_command)。RCM は run_command の位置・速度を通し、
+  // initial_position に着いたことを自分で確かめて READY 完了にする
+  enum class ReadyMove {
+    kNone,     // READY でない / RCM が自分で動かす設定
+    kWait,     // READY に入った。RCM の保持位置 (motor_commands) を待っている
+    kMoving,   // home_move で移動中
+    kDone,     // 着いた。READY の間は initial_position を出し続ける
+    kFailed,   // 着けなかった。出すのをやめる (RCM が run_command の途絶で STOP へ落とす)
+  };
+  ReadyMove ready_move = ReadyMove::kNone;
   // RUN 中に送る kp/kd scale。RUN に入るとき RCM が使っていた値にし、gain_command で変える
   std::vector<double> kp_set(n), kd_set(n);
   for (int i = 0; i < n; ++i) {
@@ -246,7 +261,7 @@ int main() {
   bool have_rcm_cmd = false;
 
   // run mode (テレオペ)
-  bool homing = false;           // home_command による初期姿勢への再遷移 (traj の最小ジャーク)
+  bool homing = false;           // home_command による初期姿勢への再遷移 (home_move)
   Eigen::Vector3d goal = Eigen::Vector3d::Zero();
   Eigen::Vector3d goal_vel = Eigen::Vector3d::Zero();   // ゴールの現在速度 [m/s] (加速度制限つき)
   Eigen::Vector3d goal_prev = Eigen::Vector3d::Zero();
@@ -325,6 +340,7 @@ int main() {
     std::cout << "rsarm_controller: RCM " << StateName(old) << " -> " << StateName(s) << std::endl;
     if (s == State::RUN) enter_run();
     else if (old == State::RUN) leave_run();
+    ready_move = (s == State::READY && config.ready_by_run_command) ? ReadyMove::kWait : ReadyMove::kNone;
     // 「直前の操作を受け付けなかった」表示は、状態が変わったら消す
     error = kErrNone;
     status_dirty = true;
@@ -528,10 +544,7 @@ int main() {
     if (id == kInputHomeCommand) {
       // run mode の RUN 中のみ: 今の指令から initial_position へ戻る
       if (state == State::RUN && mode == kModeRun && !homing) {
-        // 今の指令の位置・速度を引き継いで最小ジャークで戻る (debug と同じ形)
-        for (int i = 0; i < n; ++i) {
-          traj[i].Plan(q_cmd[i], v_cmd[i], 0.0, init_pos[i], config.interpolation_time);
-        }
+        home_move.Start(ik.FramePos(q_cmd), init_tcp, config.interpolation_time);
         goal_vel.setZero();
         homing = true;
         std::cout << "rsarm_controller: 初期姿勢へ再遷移 ("
@@ -551,16 +564,54 @@ int main() {
     ++status_count;
 
     std::vector<double> torq(n, 0.0);
+    bool send_run = state == State::RUN;   // この周期に run_command を出すか
     switch (state) {
-      default:
-        // RUN 以外: 指令は RCM が作っている。重力補償の基準 = RCM の指令位置 (サーボ OFF の軸は実測)
+      default: {
+        if (ready_move == ReadyMove::kMoving) {
+          // READY の移動: home_command と同じ経路 (TCP の直線・最小ジャーク + IK)
+          const auto res = home_move.Step(ik, init_pos, dt, q_cmd, v_cmd);
+          a_cmd.setZero();
+          send_run = true;
+          if (res == TcpHoming::Result::kArrived) {
+            ready_move = ReadyMove::kDone;
+            std::cout << "rsarm_controller: READY 初期姿勢に到達" << std::endl;
+          } else if (res == TcpHoming::Result::kFailed) {
+            // 関節角が初期姿勢に合わない (関節リミットに掛かった等)。速度 0 のフレームを最後に出すのをやめる
+            ready_move = ReadyMove::kFailed;
+            v_cmd.setZero();
+            error = kErrRejected;
+            status_dirty = true;
+            const Eigen::Vector3d tcp = ik.FramePos(q_cmd);
+            std::cerr << "rsarm_controller: READY 初期姿勢に到達できない — その場で停止, tcp = (" << tcp.x()
+                      << ", " << tcp.y() << ", " << tcp.z() << ")" << std::endl;
+          }
+          break;
+        }
+        if (ready_move == ReadyMove::kDone) {
+          // RCM が完了を確かめるまで (フレームが落ちても) initial_position を出し続ける
+          send_run = true;
+          break;
+        }
+        // 指令は RCM が作っている。重力補償の基準 = RCM の指令位置 (サーボ OFF の軸は実測)
+        bool all_servo_on = have_rcm_cmd;
         for (int i = 0; i < n; ++i) {
           const bool servo_on = have_rcm_cmd && rcm_cmd[i].motor_state != MotorState::OFF;
           q_cmd[i] = servo_on ? rcm_cmd[i].ref_val : meas[i];
+          all_servo_on = all_servo_on && servo_on;
         }
         v_cmd.setZero();
         a_cmd.setZero();
+        if (ready_move == ReadyMove::kWait && all_servo_on) {
+          // RCM の保持位置から始める (最初のフレームが保持位置から離れていると RCM が通さない)
+          const Eigen::Vector3d from = ik.FramePos(q_cmd);
+          home_move.Start(from, init_tcp, config.interpolation_time);
+          ready_move = ReadyMove::kMoving;
+          std::cout << "rsarm_controller: READY 初期姿勢へ (" << config.interpolation_time << " s), tcp = ("
+                    << from.x() << ", " << from.y() << ", " << from.z() << ") → (" << init_tcp.x() << ", "
+                    << init_tcp.y() << ", " << init_tcp.z() << ")" << std::endl;
+        }
         break;
+      }
 
       case State::RUN:
         if (mode != kModeRun) {
@@ -585,23 +636,23 @@ int main() {
         }
 
         if (homing) {
-          // 初期位置への最小ジャーク軌道 (teleop 指令は無視。クランプ類も初期位置が安全前提で不使用)
-          bool done = true;
-          for (int i = 0; i < n; ++i) {
-            traj[i].t += dt;
-            traj[i].Eval(&q_cmd[i], &v_cmd[i], &a_cmd[i]);
-            if (traj[i].t < traj[i].T) done = false;
-          }
-          if (done) {
+          // 初期姿勢へ (TCP の直線・最小ジャーク + IK。teleop 指令は無視。経路は今の TCP と初期姿勢の
+          // TCP を結ぶ線分なので、z 床・到達球のクランプは通さない)
+          const auto res = home_move.Step(ik, init_pos, dt, q_cmd, v_cmd);
+          a_cmd.setZero();
+          if (res != TcpHoming::Result::kMoving) {
             homing = false;
-            q_cmd = init_pos;
             v_cmd.setZero();
-            a_cmd.setZero();
-            for (auto& tr : traj) tr.active = false;
             goal = ik.FramePos(q_cmd);
             goal_prev = goal;
-            std::cout << "rsarm_controller: 初期位置到達, tcp = (" << goal.x() << ", "
-                      << goal.y() << ", " << goal.z() << ") — teleop 有効" << std::endl;
+            if (res == TcpHoming::Result::kArrived) {
+              std::cout << "rsarm_controller: 初期位置到達, tcp = (" << goal.x() << ", "
+                        << goal.y() << ", " << goal.z() << ") — teleop 有効" << std::endl;
+            } else {
+              // 関節角が初期姿勢に合わない (関節リミットに掛かった等)。その場で止めて teleop に戻す
+              std::cerr << "rsarm_controller: 初期姿勢に到達できない — その場で停止, tcp = (" << goal.x()
+                        << ", " << goal.y() << ", " << goal.z() << ")" << std::endl;
+            }
           }
           break;
         }
@@ -761,7 +812,8 @@ int main() {
     for (int i = 0; i < n; ++i) ff[i].torque = grav_torq[i];
     ZeroCopySendStructArray(node, kOutputFfTorque, ff);
 
-    if (state == State::RUN) {
+    // RUN の指令と READY の移動。READY では RCM が位置と速度だけを通す (ゲインと FF トルクは RCM のもの)
+    if (send_run) {
       for (int i = 0; i < n; ++i) {
         const auto& ax = config.axes[i];
         cmds[i] = AxisRef{};

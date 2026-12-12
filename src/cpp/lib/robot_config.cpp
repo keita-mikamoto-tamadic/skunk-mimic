@@ -206,13 +206,17 @@ namespace {
 
     // --- motion_task: 何をどう動かすか ---
     const std::string tsk = "motion_task: ";
-    CheckKeys(task, tsk, {"interpolation_time", "run_command_timeout", "controller", "grav_scale",
-                          "keepout_boxes", "cube_config"});
+    CheckKeys(task, tsk, {"interpolation_time", "run_command_timeout", "ready_by_run_command", "controller",
+                          "grav_scale", "keepout_boxes", "cube_config"});
     NeedNumber(task, "interpolation_time", tsk);
     Default(task, "run_command_timeout", 0.0);
     NeedNumber(task, "run_command_timeout", tsk);
     if (!(task.at("run_command_timeout").get<double>() >= 0.0)) {
       Fail(tsk + "run_command_timeout は 0 以上にしてください");
+    }
+    Default(task, "ready_by_run_command", false);
+    if (!task.at("ready_by_run_command").is_boolean()) {
+      Fail(tsk + "\"ready_by_run_command\" は true / false で書いてください");
     }
     Default(task, "controller", Json::object());
     Default(task, "grav_scale", 0.0);
@@ -295,6 +299,7 @@ namespace {
     const Json& task = j.at("motion_task");
     config.interpolation_time = task.at("interpolation_time").get<double>();
     config.run_command_timeout = task.at("run_command_timeout").get<double>();
+    config.ready_by_run_command = task.at("ready_by_run_command").get<bool>();
     config.controller = task.at("controller").at("type").get<std::string>();
     config.grav_scale = task.at("grav_scale").get<double>();
     for (const auto& b : task.at("keepout_boxes")) {

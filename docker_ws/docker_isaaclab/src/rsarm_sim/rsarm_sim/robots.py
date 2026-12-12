@@ -26,10 +26,10 @@ RSARM_CFG = ArticulationCfg(
         ],
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        # tcp at the working height, table top + 25 mm (z = -0.265): shoulder_pitch/elbow solved by the
-        # position IK and read back from the settled sim. With q = 0 the hanging forearm touches the
-        # table beam; the old elbow-only -90 deg pose left the tcp 90 mm above the table.
-        joint_pos={"shoulder_pitch": -0.051, "shoulder_roll": 0.0, "shoulder_yaw": 0.0, "elbow_pitch": -1.182},
+        # tcp at (0.03, -0.105) at the working height, table top + 25 mm (z = -0.265): the joint angles
+        # rsarm_controller's position IK (frame_ik) reaches going there in a straight line from the pose before,
+        # (-0.051, 0, 0, -1.182), tcp (0.199, -0.045). Same values as robot_config/rsarm_v0.json initial_position.
+        joint_pos={"shoulder_pitch": 0.715, "shoulder_roll": -0.133, "shoulder_yaw": -0.179, "elbow_pitch": -1.637},
     ),
     actuators={
         # placeholders until the motor specs are known (links 0.12-0.76 kg, gravity torque < ~1 N m)

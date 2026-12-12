@@ -35,6 +35,7 @@
   "motion_task": {
     "interpolation_time": 3.0,
     "run_command_timeout": 0.1,
+    "ready_by_run_command": true,
     "grav_scale": 0.8,
     "keepout_boxes": [{"name": "table_post", "center": [0.0, 0.083, -0.133], "size": [0.06, 0.03, 0.32]}],
     "cube_config": "robot_file/target_cube/config.json"
@@ -126,6 +127,7 @@ C++ は読まない (中身を検証しない)。今あるキー:
 |---|---|---|
 | `interpolation_time` | 必須 | READY (初期姿勢への移動) の時間 [s] |
 | `run_command_timeout` | 既定 `0` | RUN 中に `run_command` がこの秒数途絶えたら STOP へ落とす。`0` = 無効 |
+| `ready_by_run_command` | 既定 `false` | `true` なら READY の移動を RCM が作らず、`run_command` を出すノードが作る (RSARM: `rsarm_controller` が TCP を直線で運ぶ)。完了の判定は RCM。`fixed_motor_state` 指定時だけ |
 | `controller` | 既定 `{"type": "angle_pid"}` | RUN の制御則。`type` = stabilizer の制御則の種類 (`angle_pid` / `lqr`)。今あるキーは `type` だけ |
 | `grav_scale` | 既定 `0` | 重力補償トルクの倍率の初期値 (GUI で変更可) |
 | `keepout_boxes` | 既定 `[]` | `{"name", "center": [x,y,z], "size": [x,y,z]}` (中心と辺の長さ [m]、`name` はログ用)。ロボット座標系の軸に平行な直方体で、rsarm_controller が肘を入れない。TCP は制限しない (`src/cpp/node/rsarm_controller/rsarm_controller.md`) |
@@ -144,9 +146,9 @@ C++ は読まない (中身を検証しない)。今あるキー:
 | 読む側 | 読んでいる値 |
 |---|---|
 | device_control_manager とドライバ | `device.bus`、`device.motor` の `protocol`、軸の `device_id` / `comm_ch` / `motdir` |
-| robot_control_manager (RCM) | `device.motor` の `protocol` / `fixed_motor_state`、軸の全部、`motion_task` の `interpolation_time` / `run_command_timeout` |
+| robot_control_manager (RCM) | `device.motor` の `protocol` / `fixed_motor_state`、軸の全部、`motion_task` の `interpolation_time` / `run_command_timeout` / `ready_by_run_command` |
 | stabilizer | 軸の名前・`initial_position`・リミット、`model.mjcf`、`motion_task.controller` |
-| rsarm_controller | 軸の名前・`initial_position`・可動範囲・リミット・`kp_scale` / `kd_scale`、`model.urdf`、`motion_task` の `interpolation_time` / `grav_scale` / `keepout_boxes` |
+| rsarm_controller | 軸の名前・`initial_position`・可動範囲・リミット・`kp_scale` / `kd_scale`、`model.urdf`、`motion_task` の `interpolation_time` / `ready_by_run_command` / `grav_scale` / `keepout_boxes` |
 | imu_node | `device.imu` |
 | `realsense_box`、`realsense_box/calibrate*.py` | `device.camera`、`motion_task.cube_config` |
 | GUI (`foctive_robot_gui` / `robot_web_gui`) | `robot_name`、軸の名前・可動範囲・`initial_position`、`motion_task.interpolation_time` (表示用) |

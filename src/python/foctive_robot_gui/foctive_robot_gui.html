@@ -188,7 +188,7 @@ function render() {
   st.className = "state " + S.state;
   $("progress").style.width = `${(S.state === "READY" ? S.ready_progress : S.state === "RUN" ? 1 : 0) * 100}%`;
   $("ready-note").textContent =
-    `READY: 今の保持位置から初期姿勢へ ${S.interpolation_time}s (最小ジャーク軌道、kp/kd scale は robot_config の既定値。`
+    `READY: 今の保持位置から初期姿勢へ ${S.interpolation_time}s (最小ジャーク、kp/kd scale は robot_config の既定値。`
     + ` scale は FOCTIVE パラメータ imp_kp / imp_kd に乗算)。完了すると RUN できる`;
 
   $("servo_on").disabled = S.state !== "OFF" || !S.status_ok;

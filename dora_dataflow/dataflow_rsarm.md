@@ -24,10 +24,12 @@ foctive_robot_gui ──arm_command / gain_command──▶ rsarm_controller
 
 - **`robot_control_manager` (RCM)** が、状態 (OFF / STOP / READY / RUN)、サーボの入り切り、初期姿勢への移動、
   フォルトの処理を持つ (mimic と同じ仕組み)。モータへの指令 (`motor_commands`) を出すのは RCM だけ。
-  STOP の保持と READY の移動は RCM が作る (`rsarm_v0.json` の `fixed_motor_state: PURE_IMPEDANCE`)。
-  RUN のあいだは `rsarm_controller` の `run_command` を通し、位置は機械リミットに収める。
-- **`rsarm_controller`** は、RUN の動き方 (run mode: キー / XR / 方策、debug mode: 軸ごとの目標) と重力補償だけを持つ。
-  指令は `run_command` として RCM へ渡し、RCM が RUN のあいだだけ通す。TCP の目標から関節角は `frame_ik` (URDF の位置 IK) で解く。
+  STOP の保持は RCM が作る (`rsarm_v0.json` の `fixed_motor_state: PURE_IMPEDANCE`)。
+  READY の移動は `rsarm_controller` の `run_command` を通し、初期姿勢に着いたことを RCM が確かめて完了にする
+  (`ready_by_run_command: true`。関節角の補間だと TCP がテーブルより下を通る始点があるため)。
+  RUN のあいだも `rsarm_controller` の `run_command` を通し、位置は機械リミットに収める。
+- **`rsarm_controller`** は、RUN の動き方 (run mode: キー / XR / 方策、debug mode: 軸ごとの目標)、READY の移動の経路
+  (TCP の直線)、重力補償を持つ。指令は `run_command` として RCM へ渡し、RCM が RUN と READY の移動のあいだだけ通す。TCP の目標から関節角は `frame_ik` (URDF の位置 IK) で解く。
 - **`foctive_robot_gui`** は、状態の操作を RCM へ、RUN の動き方を `rsarm_controller` へ送り、状態を表示するだけ
   (指令値は作らない)。
 
@@ -85,7 +87,7 @@ RCM の約束の全体は `src/cpp/node/robot_control_manager/README.md`。
 dora up && dora start dora_dataflow/dataflow_rsarm.yaml
 ```
 
-`foctive_robot_gui` (`http://<host>:8790/`) で、サーボ ON (その場で保持) → READY (初期姿勢へ `interpolation_time` 秒。
+`foctive_robot_gui` (`http://<host>:8790/`) で、サーボ ON (その場で保持) → READY (初期姿勢へ TCP の直線で `interpolation_time` 秒。
 ゲインは `robot_config` の既定値) → RUN。RUN のあいだ、`rsarm_web_input` (`http://<host>:8795/`) のキーで TCP を動かす。
 
 `drive_command` は `rsarm_controller` が読み替える: `forward` → TCP の +x、`yaw` → +y、`height` → +z。
@@ -115,7 +117,7 @@ bash scripts/xr_down.bash        # 終了
 - 実機は、`foctive_robot_gui` を run mode にして サーボ ON → READY → RUN。RUN で XR が効く。
   前提は `dataflow_rsarm.yaml` と同じ。
 - 握っていないあいだは、`rsarm_web_input` のキー操作も効く (`tcp_command` は握っているあいだだけ優先される)。
-- 到達球・z の床・肘の制限は `rsarm_controller` が掛ける。初期姿勢への移動は RCM が行う。
+- 到達球・z の床・肘の制限は `rsarm_controller` が掛ける。READY の初期姿勢への移動も `rsarm_controller` が作る (TCP の直線)。
 - 操作の詳細と初回のセットアップは `docker_ws/xr_control/README.md`。
 
 ### 方策 (`dataflow_rsarm_policy.yaml` / `dataflow_rsarm_policy_isaac.yaml`)

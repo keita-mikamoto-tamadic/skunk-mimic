@@ -9,7 +9,7 @@ import numpy as np
 
 JOINT_NAMES = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow_pitch"]
 # 観測の joint_pos / arm_target はここからの差 (= robot_config/rsarm_v0.json の initial_position)
-DEFAULT_JOINT_POS = np.array([-0.051, 0.0, 0.0, -1.182])
+DEFAULT_JOINT_POS = np.array([0.715, -0.133, -0.179, -1.637])
 
 
 def _rot(axis: int, angle: np.ndarray) -> np.ndarray:

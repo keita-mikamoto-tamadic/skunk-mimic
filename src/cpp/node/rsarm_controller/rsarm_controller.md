@@ -1,14 +1,14 @@
 # rsarm_controller
 
-RSARM (4 軸アーム) の **RUN の中身** と重力補償を受け持つ Dora ノード。
+RSARM (4 軸アーム) の **RUN の中身**、READY の移動の経路、重力補償を受け持つ Dora ノード。
 TCP の直交空間テレオペ (キー / XR / 方策) と、軸ごとの debug 動作 (目標への移動、サイン波) を作る。
 
-状態 (OFF / STOP / READY / RUN)、サーボの入り切り、初期姿勢への移動 (READY)、フォルトの処理は RCM が持つ。
+状態 (OFF / STOP / READY / RUN)、サーボの入り切り、READY の完了の判定、フォルトの処理は RCM が持つ。
 このノードはステートマシンを持たず、RCM の `state_status` に従う。`motor_commands` も出さない。
 
 ```
 foctive_robot_gui ──state_command──▶ robot_control_manager ──motor_commands──▶ DCM / isaac_sim
-                                           ▲ run_command  (RUN 中の指令)
+                                           ▲ run_command  (RUN 中の指令、READY の移動)
                                            ▲ ff_torque    (重力補償トルク)
                                      rsarm_controller ◀── state_status / motor_commands (RCM)
 foctive_robot_gui ──arm_command / gain_command──▶  〃   ◀── motor_status (DCM)
@@ -26,7 +26,7 @@ RCM との約束 (RUN に入るときの位置、`ff_torque` の扱い、`gain_c
 |------|----|------|
 | `motor_status` | `AxisAct[軸数]` | **計算のきっかけ** (周期 = DCM の tick)。実測位置 |
 | `state_status` | `State` (1 バイト) | RCM の状態 |
-| `motor_commands` | `AxisRef[軸数]` | RCM が出している指令。RUN に入るときの位置とゲイン、RUN 以外の重力補償の基準に使う |
+| `motor_commands` | `AxisRef[軸数]` | RCM が出している指令。RUN に入るときの位置とゲイン、READY の移動の始点、RUN 以外の重力補償の基準に使う |
 | `drive_command` | `DriveCommand` | キーテレオペ (正規化 −1..1 の速度)。forward → +x、yaw → +y、height → +z と読み替える |
 | `tcp_command` | `TcpCommand` | XR クラッチテレオペ (TCP の絶対位置 + `engaged`) |
 | `policy_command` | `TcpCommand` | 方策 (1 周期後の TCP ゴール + `engaged`) |
@@ -36,7 +36,7 @@ RCM との約束 (RUN に入るときの位置、`ff_torque` の扱い、`gain_c
 
 | 出力 | 型 | 出すとき |
 |------|----|----------|
-| `run_command` | `AxisRef[軸数]` | RUN のあいだ、`motor_status` 1 件につき 1 回 |
+| `run_command` | `AxisRef[軸数]` | RUN のあいだと、READY のあいだ (`ready_by_run_command` 指定時)、`motor_status` 1 件につき 1 回 |
 | `ff_torque` | `AxisFeedforward[軸数]` | 状態によらず、`motor_status` 1 件につき 1 回 |
 | `arm_status` | `ArmStatus` | 中身が変わったとき + `motor_status` 15 件ごと |
 | `tcp_state` | `TcpState` | run mode の RUN 中、`motor_status` 5 件ごと (GUI の描画用。幾何の正本はこのノード) |
@@ -52,12 +52,13 @@ RCM との約束 (RUN に入るときの位置、`ff_torque` の扱い、`gain_c
 | 読む値 | 使い道 |
 |--------|--------|
 | `device.motor.axes` の名前と並び | IK の未知数にする関節 (URDF の joint 名 = 軸名) |
-| 軸の `initial_position` | `home_command` の戻り先 |
+| 軸の `initial_position` | READY と `home_command` の行き先 |
 | 軸の `mech_lim_min` / `mech_lim_max` | IK の関節リミット、debug の目標のクランプ |
 | 軸の `velocity_limit` / `torque_limit` | `run_command` にそのまま載せる |
 | 軸の `kp_scale` / `kd_scale` | RUN 中のゲインの初期値 (RUN に入ると RCM の値で置き換わる) |
 | `model.urdf` | IK と重力補償のモデル (必須) |
-| `motion_task.interpolation_time` | `home_command` の所要時間 |
+| `motion_task.interpolation_time` | READY と `home_command` の所要時間 |
+| `motion_task.ready_by_run_command` | `true` なら READY の移動をこのノードが作る (下の「初期姿勢への移動」) |
 | `motion_task.grav_scale` | 重力補償の倍率の初期値 (0..2 に収め、0.01 刻みに丸める) |
 | `motion_task.keepout_boxes` | 肘を入れない直方体 |
 
@@ -162,10 +163,41 @@ RUN に入るときは RCM が使っていた値。RUN 中は `gain_command` (0.
   (速度を持ち越して惰行させない)。
 - どの経路でも、ゴール速度は `RSARM_MAX_VEL` で頭打ちにする (XR では係合直後の不連続と通信の飛びへの対策)。
 
-### 初期姿勢へ戻る (`home_command`)
+## 初期姿勢への移動 (READY と `home_command`)
 
-run mode の RUN 中だけ有効。今の指令の位置・速度から `initial_position` へ、`interpolation_time` かけて
-最小ジャークで戻る。戻っている間はテレオペの指令を無視し、作業空間の制限も掛けない (初期姿勢は安全という前提)。
+READY と、run mode の RUN 中の `home_command` は、同じ動き (`tcp_homing.hpp`) で初期姿勢へ行く。
+テレオペと同じく TCP の経路を決めて IK で関節角にする:
+TCP を今の指令位置から初期姿勢の TCP 位置 (`initial_position` の順運動学) へ、直線・最小ジャーク
+(始点と終点で速度・加速度 0) で `interpolation_time` かけて運び、毎周期 `frame_ik` を 1 反復する。
+経路は今の TCP と初期姿勢の TCP を結ぶ線分なので、作業空間の制限 (z の下限、到達球、肘のキープアウト) は通さない。
+
+- **関節角を直接補間しない理由:** TCP の経路が成り行きの弧になり、初期姿勢の位置によっては途中でテーブルより
+  下を通る (肩の真下に近い初期姿勢へ遠くから戻ると数 cm)。
+- **着いたときの関節角:** 4 軸は TCP 位置 (3 自由度) に対して 1 自由度余るので、IK だけでは着いたときの関節角
+  (肘の向き) が通った経路で変わる。余った自由度は IK のヌル空間で `initial_position` へ寄せ
+  (`FrameIk::Step` の `q_rest`)、全軸が 1e-3 rad 以内に入ってから到達とする (指令は `initial_position` に揃える)。
+  寄せる強さは経路と同じ形で 0 から立ち上げる (始点で関節速度を跳ねさせない)。
+- **到達できないとき:** 移動時間 + 2 秒たっても関節角が合わなければ (関節リミットに掛かった等)、その場で止める
+  (その後は下の各項)。
+- 関節速度 (4 軸のノルム) は 2 rad/s で頭打ちにする。超える分は TCP が経路に遅れて追う。
+
+### READY
+
+`robot_config` の `motion_task.ready_by_run_command` が `true` のとき (`rsarm_v0.json`)、READY の移動はこのノードが作り、
+`run_command` として RCM へ渡す。RCM はその位置と速度参照だけを通し (ゲインと FF トルクは RCM のもの)、指令が
+`initial_position` に着いたことを自分で確かめて READY 完了にする
+(`src/cpp/node/robot_control_manager/README.md`「READY を run_command で動かす」)。
+
+- `state_status` が READY になったら、RCM の保持位置 (`motor_commands`) から移動を始める。
+- 着いた後も、READY の間は `initial_position` (速度参照 0) を出し続ける (フレームが落ちても RCM が完了を取りこぼさない)。
+- 到達できないときは、速度参照 0 のフレームを最後に出すのをやめる。RCM が `run_command` の途絶 (`run_command_timeout`) で
+  STOP へ落とす。
+- `false` (既定) のときは何も出さず、RCM が関節角の最小ジャーク補間で動かす。
+
+### `home_command`
+
+run mode の RUN 中だけ有効。戻っている間はテレオペの指令を無視する。着いたら (到達できなかったときも)
+その場の TCP をゴールにしてテレオペに戻る。
 
 ## run mode — 作業空間の制限
 

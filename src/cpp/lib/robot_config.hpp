@@ -66,6 +66,7 @@ struct RobotConfig {
   // --- [motion_task] 何をどう動かすか ---
   double interpolation_time;  // READY の移動時間 [s] (必須)
   double run_command_timeout; // RUN 中に run_command がこの秒数途絶えたら RCM が STOP へ落とす (default 0 = 無効)
+  bool ready_by_run_command;  // READY の移動を RCM が作らず、run_command を通す (default false)。fixed_motor_state 指定時だけ
   std::string controller;   // "controller": {"type": ...}。RUN の制御則の種類 "angle_pid" etc. (default: "angle_pid")
   double grav_scale;        // 重力補償トルクの倍率の初期値 (default 0 = なし)。rsarm_controller が使う (GUI で変更可)
   // "keepout_boxes": 肘を入れない直方体 (ロボット座標系 AABB)。rsarm_controller が使う。default: 空

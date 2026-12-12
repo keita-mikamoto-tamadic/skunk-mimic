@@ -45,6 +45,25 @@ STOP / READY / RUN を 1 つの MotorState に揃える必要がある。`protoc
 READY の所要時間はどちらも実時間で `interpolation_time` (DCM の tick に依存しない)。
 移動が終わるまで RUN は受理しない。
 
+### READY を run_command で動かす (`ready_by_run_command`)
+
+`fixed_motor_state` 指定時に `motion_task.ready_by_run_command` を `true` にすると、RCM は READY の軌道を作らず、
+`run_command` を出すノードに任せる。関節角の補間では困るロボット向け: RSARM は初期姿勢へ関節角を補間すると
+TCP がテーブルより下を通る始点があるので、`rsarm_controller` が TCP を直線で運ぶ
+(`src/cpp/node/rsarm_controller/rsarm_controller.md`「初期姿勢への移動」)。
+
+- READY に入ったら、保持中の指令位置のまま `run_command` を待つ (1 秒届かなければログに出す。待つこと自体は続ける)。
+- 通すのは **その READY に入ってから届いた `run_command`** の位置 (`ref_val`) と速度参照 (`ref_val_1`) だけ。
+  ゲインは READY の既定値、FF トルクは `ff_torque` 入力のまま。フレームの検証は RUN と同じ
+  (最初のフレームは保持位置から 0.05 rad 以内、位置は機械リミットに収める)。
+- **完了は RCM が決める。** 通した指令が全軸で `initial_position` から 1e-6 rad 以内、速度参照が 0 になったら完了とし、
+  以後は RCM が `initial_position` を出す (それ以降の `run_command` は RUN に入るまで見ない)。
+  READY の終わりの指令は、RCM が自分で動かした場合と同じになる。
+- 移動中に `run_command` が `run_command_timeout` 途絶えたら STOP へ落とす (RUN と同じ扱い)。
+- `rcm_status.progress` は関節空間で残りの距離が縮んだ割合 (表示用。着くまでは 0.99 止まり)。
+  移動中は `flags` の「パススルー中」が立つ。
+- `gain_command` は RCM が動かす場合と同じく、移動中は受け付けない。
+
 ### ゲイン (kp / kd scale)
 
 `robot_config` の `kp_scale` / `kd_scale` は**既定値**で、実行中に上書きできる。
@@ -82,7 +101,8 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 ```
 
 - 通すのは **その RUN に入ってから届いた `run_command` だけ**。届くまでは READY の最終姿勢を出し続ける
-  (RUN 以外で届いたものは捨てる。前回の RUN の指令が次の RUN の頭で流れることはない)。
+  (RUN 以外で届いたものは捨てる。前回の RUN の指令が次の RUN の頭で流れることはない。
+  `ready_by_run_command` 指定時の READY の移動中だけは別で、上の節のとおり通す)。
 - AxisRef の全フィールドを通す (`motor_state`, `ref_val`, `ref_val_1`, `ref_val_2`, `kp_scale`, `kv_scale`)。
 - `velocity_limit` / `accel_limit` / `torque_limit` は config の値を上限としてクランプ (NaN は config の値)。
 - 届かない tick は最後に通したものを出し続ける。`run_command_timeout` を設定すると、途絶えたら STOP へ落とす。
@@ -111,7 +131,8 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
 
 `rsarm_controller` は `fixed_motor_state` 指定時の使い方の実例になっている。
 
-- `state_status` で RCM の状態を追い、`run_command` は RUN の間だけ出す。自分では状態を持たない。
+- `state_status` で RCM の状態を追い、`run_command` は RUN の間と READY の移動 (`ready_by_run_command`) で出す。
+  自分では状態を持たない。
 - RCM の `motor_commands` も受け、RUN に入った瞬間の指令位置とゲインから始める (上の 0.05 rad の条件と、
   硬さを跳ねさせないため)。
 - 重力補償は `ff_torque` として常に出す (RUN 以外では RCM の指令位置で計算)。RUN 中は `run_command` の
@@ -138,6 +159,7 @@ RCM は RUN の中身を持たない。外部ノードが送る `run_command` (A
    - 既定方式で READY 補間する軸の `velocity_limit` / `accel_limit` が NaN (車輪に `ready_hold` を書き忘れた config)。
    - `protocol: foctive` で `fixed_motor_state` が無い / `moteus` で指定している。
    - `fixed_motor_state` 指定時に、`mech_lim_min < mech_lim_max` でない、または `initial_position` がその範囲の外。
+   - `ready_by_run_command` を `fixed_motor_state` 無しで指定している。
 
 **トルクリミット** (`|torque| >= torque_limit` が 100 tick 連続) は現状、発生の記録 (`rcm_status.trip_mask`) が主で、
 止め方は未決。既定方式では STOP / READY 中だけ該当軸を OFF にする (RUN 中は `run_command` が指令を上書きするので
@@ -152,6 +174,7 @@ config は種類ごとの区画に区切ってあり、RCM 専用の区画は無
 |------|------|------|------|
 | `interpolation_time` | `motion_task` | 必須 | READY の所要時間 [s] |
 | `run_command_timeout` | `motion_task` | `0.0` (無効) | RUN でパススルー中に `run_command` がこの秒数途絶えたら STOP |
+| `ready_by_run_command` | `motion_task` | `false` | READY の移動を `run_command` で受ける (上の「READY を run_command で動かす」)。`fixed_motor_state` 指定時だけ |
 | `protocol` | `device.motor` | 必須 | `fixed_motor_state` との組み合わせの検証と、フォルトの読み方に使う |
 | `fixed_motor_state` | `device.motor` | 未指定 | 上の表。指定できるのは `"PURE_IMPEDANCE"` |
 | `initial_position` | 軸 | 必須 | READY の目標 |
@@ -170,7 +193,7 @@ config は種類ごとの区画に区切ってあり、RCM 専用の区画は無
 |------|----|----|------|
 | 入力 | `state_command` | uint8 (StateCommand) | ステート遷移指示 |
 | 入力 | `motor_status` | AxisAct[] | 各軸の実測値 — **制御ループのトリガー** |
-| 入力 | `run_command` | AxisRef[] | RUN 中の指令 (外部注入) |
+| 入力 | `run_command` | AxisRef[] | RUN 中の指令 (外部注入)。`ready_by_run_command` 指定時は READY の移動も |
 | 入力 | `ff_torque` | AxisFeedforward[] | 任意。`fixed_motor_state` 指定時の FF トルク (重力補償など) |
 | 入力 | `gain_command` | AxisGain[] | 任意。RCM が指令を作る間のゲインを変える (上の「ゲイン」) |
 | 入力 | `watchdog` | dora timer | 任意。`motor_status` 途絶の検出周期 |
@@ -200,7 +223,7 @@ RUN でパススルー中は足さない (`run_command` が自分で `ref_val_2`
 2. SERVO_ON: 既定方式はすぐに STOP の指令を出す。`fixed_motor_state` 指定時は指令を OFF のままにし、
    次に届いた `motor_status` の実測位置を保持位置にしてからサーボを入れる
    (`motor_status` を一度も受けていない、またはフォルト中なら受理しない)。
-3. READY → 移動完了 (`rcm_status.ready_done`) → RUN。
+3. READY → 移動完了 (`rcm_status.ready_done`) → RUN。`ready_by_run_command` 指定時は、移動を `run_command` を出すノードが作る。
 4. RUN: コントローラは `state_status` で RUN を知り、`run_command` を出し始める。
 
 ## 実装上の決めごと (`main.cpp`)
@@ -238,7 +261,8 @@ cd src/cpp && mkdir -p build && cd build && cmake .. && make
   `testdata/*.golden.txt` と突き合わせる。RCM を変更して mimic の指令が変わると落ちる。
   意図した変更なら差分を確認してから `--update` で記録し直す。
 - **rsarm (`fixed_motor_state` 指定)**: `rsarm_v0.json` で保持位置の固定、最小ジャーク READY、`run_command` の検証、
-  `ff_torque`、途絶タイムアウトなどを個別に確かめる。
+  `ff_torque`、途絶タイムアウトなどを個別に確かめる。`rsarm_v0.json` は `ready_by_run_command` を指定しているので、
+  RCM が自分で動かす READY の確認はこのキーだけ外した設定で行い、`run_command` で動かす READY は別に確かめる。
 - **`gain_command`**: 両方の方式で、受け付ける状態・範囲・既定値に戻るタイミングを確かめる。
 
 `motor_commands` の記録 (`testdata/*.golden.txt`) は差分形式で、1 行が 1 イベント。`motor_commands` を出したイベントは、

@@ -5,6 +5,7 @@ comm_ch=can0,can1
 interpolation_time=3
 fixed_motor_state=none
 run_command_timeout=0
+ready_by_run_command=0
 controller=angle_pid
 model_mjcf=robot_file/mimic_v2_5/mimic_v2_5.xml
 model_urdf=

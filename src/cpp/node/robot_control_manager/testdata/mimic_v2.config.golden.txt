@@ -5,6 +5,7 @@ comm_ch=can0
 interpolation_time=3
 fixed_motor_state=none
 run_command_timeout=0
+ready_by_run_command=0
 controller=lqr
 model_mjcf=
 model_urdf=
