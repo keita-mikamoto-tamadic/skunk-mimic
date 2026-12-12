@@ -26,10 +26,12 @@ def main():
     parser.add_argument("--port", type=int, default=protocol.DEFAULT_PORT)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--inference-steps", type=int, default=None,
+                        help="denoising steps, in place of the policy's own setting")
     args = parser.parse_args()
     torch.manual_seed(args.seed)
 
-    policy = Policy(args.policy, args.device)
+    policy = Policy(args.policy, args.device, args.inference_steps)
     cfg = policy.cfg
     info = policy.info()
     print(f"[server] {policy.dir}: task {info['task']}, action {info['action']}, {len(info['demos'])} demos, "

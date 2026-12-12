@@ -41,7 +41,7 @@ class Policy:
     width, 3) uint8 RGB (lib.il.image.scale_image).
     """
 
-    def __init__(self, path: str, device: str):
+    def __init__(self, path: str, device: str, inference_steps: int | None = None):
         from lerobot.policies.diffusion.modeling_diffusion import DiffusionPolicy
         from lerobot.policies.factory import make_pre_post_processors
 
@@ -60,6 +60,10 @@ class Policy:
         self.trained_on = sorted(episodes) if episodes is not None else list(range(len(self.card["episodes"])))
         self.policy = DiffusionPolicy.from_pretrained(self.dir).to(device).eval()
         self.cfg = self.policy.config
+        if inference_steps is not None:  # denoising steps at run time, in place of the trained setting (README.md)
+            if not 1 <= inference_steps <= self.cfg.num_train_timesteps:
+                raise ValueError(f"inference steps: 1..{self.cfg.num_train_timesteps}, not {inference_steps}")
+            self.cfg.num_inference_steps = self.policy.diffusion.num_inference_steps = inference_steps
         self.n_action_steps = self.cfg.n_action_steps
         self.max_steps = self.cfg.horizon - self.cfg.n_obs_steps + 1
         self._pre, self._post = make_pre_post_processors(self.cfg, pretrained_path=str(self.dir))
