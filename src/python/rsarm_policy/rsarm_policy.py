@@ -19,6 +19,7 @@ from dora import Node
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from client import PolicyClient  # 同じフォルダ
+from weight_blender import WeightBlender  # 同じフォルダ
 from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, unpack_axis_ref  # 自動生成
 from lib.command_data_format import TcpCommand, pack_tcp_command  # 自動生成
 from lib.il import demo as demo_io
@@ -30,7 +31,7 @@ from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動�
 from lib.webgui import GuiHandler, serve
 
 STALE = 0.3          # [s] tcp_state / motor_status がこれだけ途絶えたら止まる
-EXTRA_STEPS = 6      # 作り直しの間隔に加えて貰っておくステップ数 (推論の遅れ 120 ms ぶんまで持つ)
+EXTRA_STEPS = 6      # 作り直しの間隔に加えて貰っておくステップ数 (推論の遅れ 120 ms ぶんまで持つ)。混ぜるぶんは別に足す
 # サーバーがタスク・行動を言わないとき (それらを言うようになる前の policy_server.py) の値。
 # まだ一度も方策に繋いでいない間の待機中の指令 (engaged = 0) の中身にも使う
 LEGACY_TASK = "push"
@@ -67,6 +68,7 @@ def main():
         sys.exit(f"[rsarm_policy] 軸の並び {joint_names} がデモ ({rsarm.JOINT_NAMES}) と違う")
     n_axes = len(joint_names)
     execute_env = int(os.environ.get("RSARM_POLICY_EXECUTE", "0"))
+    blend_env = max(0, int(os.environ.get("RSARM_POLICY_BLEND", "0")))
     z_env = os.environ.get("RSARM_POLICY_Z")
     box_timeout = float(os.environ.get("RSARM_POLICY_BOX_TIMEOUT", "2.0"))
     client = PolicyClient(os.environ.get("RSARM_POLICY_SERVER", f"127.0.0.1:{protocol.DEFAULT_PORT}"))
@@ -99,8 +101,9 @@ def main():
     needs: set = set()                        # 実行中の方策が読む項に要る信号 (lib.il の Task.signals)
 
     phase, message = "停止中", ""
-    history = plan = None
-    tick = plan_tick = request_tick = execute = steps = 0
+    history = None
+    plan = WeightBlender()                    # いまの計画 (作り直しのつなぎ目を混ぜる)
+    tick = request_tick = execute = steps = 0
     late = 0                                  # 計画の先頭を捨てたステップ数の最大 (表示用)
 
     def stop(why: str = ""):
@@ -203,17 +206,22 @@ def main():
                         stop(f"方策サーバーの方策を動かせない: {e}")
                     else:
                         execute = execute_env or info["n_action_steps"]
-                        steps = min(execute + EXTRA_STEPS, info["max_steps"])
+                        # 混ぜるぶんも貰う。方策が出せる長さを超えるなら、混ぜるステップ数のほうを縮める
+                        blend = max(0, min(blend_env, info["max_steps"] - execute - EXTRA_STEPS))
+                        steps = min(execute + EXTRA_STEPS + blend, info["max_steps"])
+                        plan = WeightBlender(blend)
                         camera = info.get("image")
                         if "state_terms" in info:
                             needs = task.signals([*info["state_terms"], *info.get("env_terms", [])])
                         else:       # 読む項を言わないサーバー (古い policy_server.py): 画像の方策でなければ箱を読む
                             needs = set() if camera else {"box"}
-                        history = plan = images = None
+                        history = images = None
                         frame_new = True
                         tick = late = 0
                         phase, message = "実行中", info["name"]
                         print(f"[rsarm_policy] 開始: {info['name']} (タスク {task.name}、{execute} ステップごとに作り直す"
+                              f"{f'、つなぎ目を {blend} ステップ混ぜる' if blend else ''}"
+                              f"{f' (RSARM_POLICY_BLEND = {blend_env} は長すぎる)' if blend != blend_env else ''}"
                               f"{', カメラ画像を使う' if camera else ''})")
 
             if phase == "実行中":
@@ -243,18 +251,19 @@ def main():
                               else np.concatenate([images[1:], image[None]]))
                 new = client.take()
                 if new is not None:
-                    plan_tick, plan = new
-                    late = max(late, tick - plan_tick)
-                if not client.busy and (plan is None or tick - request_tick >= execute):
+                    late = max(late, tick - new[0])
+                    plan.update(tick, *new)
+                if not client.busy and (not plan.started or tick - request_tick >= execute):
                     client.request(tick, history.copy(), steps, images.copy() if camera else None)
                     request_tick = tick
-                if plan is None:                  # 最初の計画を待っている
+                action = plan.action(tick)
+                if not plan.started:              # 最初の計画を待っている
                     send(0)
-                elif tick - plan_tick >= len(plan):
+                elif action is None:
                     stop(f"方策サーバーの応答が遅い ({client.latency * 1e3:.0f} ms)")
                     send(0)
                 else:
-                    send(1, plan[tick - plan_tick])
+                    send(1, action)
                 tick += 1
 
             detail = (f"{tick / task.hz:.1f} s, 推論 {client.latency * 1e3:.0f} ms, 遅れ最大 {late} ステップ"

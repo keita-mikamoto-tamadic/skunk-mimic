@@ -140,6 +140,7 @@ bash scripts/xr_down.bash        # 終了
 
 - キー操作 (`rsarm_web_input`) は、方策が止まっているあいだだけ効く。デモの記録もそのまま使える。
 - カメラ画像 (`image`) を `rsarm_policy` が使うのは、画像で学習した方策のときだけ (箱の位置の代わり)。
+- 計画の作り直しのつなぎ目は、6 ステップかけて混ぜる (`RSARM_POLICY_BLEND: "6"`。`rsarm_policy.md`「計画のつなぎ目をならす」)。
 
 シム:
 

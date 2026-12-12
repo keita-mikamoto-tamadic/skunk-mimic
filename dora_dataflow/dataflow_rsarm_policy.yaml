@@ -132,6 +132,7 @@ nodes:
     args: rsarm_policy/rsarm_policy.py
     env:
       ROBOT_CONFIG: *robot_config
+      RSARM_POLICY_BLEND: "6"         # 計画のつなぎ目を混ぜるステップ数 (0 = 混ぜない。rsarm_policy.md)
     inputs:
       tick:                           # 方策の周期 = デモの 50 Hz (rsarm_controller の RSARM_POLICY_DT と同じ値)
         source: dora/timer/millis/20
