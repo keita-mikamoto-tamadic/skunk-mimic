@@ -59,12 +59,12 @@ Git LFS (取得する側も `git lfs install` が要る。入れていないと�
 隣に置いてある。
 
 ```bash
-uv run policy_server.py outputs/champ/push80_img_dp
+uv run policy_server.py outputs/champ/push100b_img_dp
 ```
 
 | 名前 | 中身 |
 |---|---|
-| `push80_img_dp` | 画像版 (`--image 320x180`)、80 デモ中 70 本で学習 (10 本は取り置き)、40000 ステップ目の EMA の重み |
+| `push100b_img_dp` | 画像版 (`--image 320x180`)、2026-12-12 に収録した 100 デモ (`run_20261212_142825`) 全部で学習 (取り置きなし)、40000 ステップ目の EMA の重み。初期姿勢の TCP は (0.030, −0.105, −0.265) |
 
 置き方: `checkpoints/<ステップ>/pretrained_model_ema/` と `datasets/<名前>/demos.json` を `outputs/champ/<名前>/` へコピーする。
 
@@ -173,7 +173,7 @@ uv run policy_server.py outputs/push80_img_dp
 `dora_dataflow/dataflow_rsarm.md`「方策」に書いてある。方策サーバーは上の手順 3 と同じものを使う。
 
 ```bash
-uv run policy_server.py outputs/champ/push80_img_dp             # 端末 A
+uv run policy_server.py outputs/champ/push100b_img_dp          # 端末 A
 dora up && dora start dora_dataflow/dataflow_rsarm_policy.yaml  # 端末 B (リポジトリのルートで)
 # foctive_robot_gui (:8790) で RUN (run mode) にしてから、http://<host>:8798/ の 開始 / 停止
 ```
