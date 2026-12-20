@@ -37,7 +37,8 @@ def main():
     print(f"[server] {policy.dir}: task {info['task']}, action {info['action']}, {len(info['demos'])} demos, "
           f"{cfg.n_action_steps} of {cfg.horizon} steps executed, "
           f"{cfg.noise_scheduler_type} {cfg.num_inference_steps or cfg.num_train_timesteps} steps"
-          + (f", camera image {policy.image['width']}x{policy.image['height']}" if policy.image else ""))
+          + (f", camera image {policy.image['width']}x{policy.image['height']}" if policy.image else "")
+          + (f" of crop {policy.image['crop']}" if policy.image and policy.image.get("crop") else ""))
 
     with socket.create_server((args.host, args.port)) as server:
         print(f"[server] listening on {args.host}:{args.port}", flush=True)

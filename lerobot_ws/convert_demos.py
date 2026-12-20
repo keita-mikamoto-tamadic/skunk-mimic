@@ -1,7 +1,7 @@
 """Real demos (rsarm_web_input's demo_NNN.npz) -> a LeRobot dataset, to train LeRobot's policies on them.
 
     cd lerobot_ws
-    uv run convert_demos.py data/demos/run_A data/demos/run_B --name both [--image 320x180]
+    uv run convert_demos.py data/demos/run_A data/demos/run_B --name both [--image 320x180 [--crop 0.25,0,1,1]]
 
 Writes datasets/<name>/ (a LeRobot v3 dataset) and its card, datasets/<name>/demos.json. What goes into the dataset
 and why (all demos for training, pauses kept, images instead of video): README.md, "データの対応" and
@@ -31,6 +31,8 @@ def main():
     parser.add_argument("--name", default=None, help="dataset folder under datasets/ (default: the first run's name)")
     parser.add_argument("--val-every", type=int, default=0, help="mark every N-th demo for validation (0: none)")
     parser.add_argument("--image", metavar="WxH", help="the camera image instead of the box's estimated pose")
+    parser.add_argument("--crop", metavar="L,T,R,B", help="with --image: the part of the recorded image to use, as "
+                        "fractions of its width and height (0.25,0,1,1 drops the left quarter)")
     parser.add_argument("--overwrite", action="store_true", help="replace an existing datasets/<name>")
     args = parser.parse_args()
 
@@ -58,6 +60,14 @@ def main():
         return {"dtype": "float32", "shape": (len(names),), "names": names}
 
     size = tuple(int(v) for v in args.image.split("x")) if args.image else None  # (width, height)
+    crop = [float(v) for v in args.crop.split(",")] if args.crop else None       # (left, top, right, bottom), 0..1
+    if crop and not size:
+        raise SystemExit("[convert] --crop needs --image")
+    if crop:
+        try:
+            image_io.crop_box(crop, 1 << 20, 1 << 20)  # the range check; the pixels depend on the recorded size
+        except ValueError as e:
+            raise SystemExit(f"[convert] --crop: {e}")
     state_terms = list(task.state_terms)
     env_terms = [] if size else list(task.env_terms)
     features = {"observation.state": feature(task.feature_names(state_terms)), "action": feature(action_names)}
@@ -81,7 +91,7 @@ def main():
         now = demo["action"].astype(np.float32)
         action = np.vstack([now[1:], now[-1:]])  # the action of the next step; it stays where it ends
         if size:
-            images, source = image_io.step_images(demo, size)
+            images, source = image_io.step_images(demo, size, crop)
         for k in range(len(action)):
             frame = {"observation.state": state[k], "action": action[k], "task": task.prompt}
             if size:
@@ -102,11 +112,14 @@ def main():
     (root / "demos.json").write_text(json.dumps(
         {"episodes": episodes, "train": train, "val": val, "state_terms": state_terms, "env_terms": env_terms,
          # the size the recorder saved the camera image at: a running policy scales its camera image the same way
-         "image": {"width": size[0], "height": size[1], "source": list(source)} if size else None,
+         # "crop": the part of that image the policy reads (absent: all of it)
+         "image": ({"width": size[0], "height": size[1], "source": list(source), **({"crop": crop} if crop else {})}
+                   if size else None),
          "task": task.name, "action": action_names}, indent=1))
     frames = sum(e["frames"] for e in episodes)
     print(f"[convert] {root}: {len(episodes)} episodes / {frames} frames at {task.hz} Hz "
-          f"({len(train)} to train, {len(val)} to validate), action {action_names} (tcp_dims {dims[0]})")
+          f"({len(train)} to train, {len(val)} to validate), action {action_names} (tcp_dims {dims[0]})"
+          + (f", image {size[0]}x{size[1]}" + (f" of crop {crop}" if crop else "") if size else ""))
     print(f"[convert] train with:\n  ./train_diffusion.bash {name}")
 
 

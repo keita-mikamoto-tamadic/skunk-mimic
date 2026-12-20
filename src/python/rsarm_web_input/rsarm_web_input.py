@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.axis_data_format import AXIS_ACT_SIZE, AXIS_REF_SIZE, unpack_axis_act, unpack_axis_ref  # 自動生成
 from lib.command_data_format import DriveCommand, pack_drive_command  # 自動生成
 from lib.il import demo as demo_io
+from lib.il import image as image_io
 from lib import robot_config_file
 from lib.image_msg import decode_image, intrinsics_of
 from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動生成
@@ -50,6 +51,14 @@ def load_extrinsic(config):
         return np.array(data["R_base_cam"]), np.array(data["t_base_cam"])
     except (OSError, KeyError, ValueError):
         return None
+
+
+def load_crop(config, size):
+    """表示で切り抜く範囲 (device.camera.crop: 画像に対する割合 left, top, right, bottom)。設定が無ければ None。"""
+    crop = config["device"].get("camera", {}).get("crop")
+    if crop is not None:
+        image_io.crop_box(crop, *size)      # 範囲がおかしければ起動時に止まる
+    return crop
 
 
 def scale_intrinsics(k: dict, sx: float, sy: float) -> dict:
@@ -100,6 +109,7 @@ class ImageRecorder:
         self.last_rx = -1e9    # 最後に画像を受けた時刻 (ページがカメラ欄を出すかどうかに使う)
         self.box = None        # 最新の箱位置 (x, y, z, yaw, valid)。一度も検出できていなければ None
         self.extrinsic = None  # カメラの外部パラメータ (main が robot_config を読んで入れる)
+        self.crop = None       # 表示で切り抜く範囲 (同上。保存する画像は切り抜かない)
         self._view_cond = threading.Condition()
         self._view = (0, b"")  # (通し番号, 表示用 JPEG)
         self.working = True    # False = cv2 が無く、記録も表示もできない
@@ -160,6 +170,9 @@ class ImageRecorder:
                         k = intr and scale_intrinsics(intr, self.size[0] / img.shape[1],
                                                       self.size[1] / img.shape[0])
                         draw_box(cv2, view, box, self.extrinsic, k)
+                    if self.crop is not None:   # 印を描いてから切り抜く (印の位置は切り抜く前の画像で決まる)
+                        view = image_io.crop_image(view, self.crop)
+                    if view is not small:
                         ok, buf = cv2.imencode(".jpg", view, params)
                     with self._view_cond:
                         self._view = (self._view[0] + 1, buf.tobytes())
@@ -275,6 +288,7 @@ def main():
     n_axes = len(joint_names)
     images = ImageRecorder()
     images.extrinsic = load_extrinsic(config)
+    images.crop = load_crop(config, images.size)
     port = serve(Handler, int(os.environ.get("RSARM_WEB_PORT", "8795")), "rsarm_web_input",
                  retry_ports=9)
     node = Node("rsarm_web_input")

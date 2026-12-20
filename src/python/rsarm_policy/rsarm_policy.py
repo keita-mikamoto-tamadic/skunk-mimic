@@ -230,7 +230,8 @@ def main():
                               f"{'、高さも出す' if policy_dims == 3 else ''}"
                               f"{f'、つなぎ目を {blend} ステップ混ぜる' if blend else ''}"
                               f"{f' (RSARM_POLICY_BLEND = {blend_env} は長すぎる)' if blend != blend_env else ''}"
-                              f"{', カメラ画像を使う' if camera else ''})")
+                              f"{', カメラ画像を使う' if camera else ''}"
+                              + (f" (切り抜き {camera['crop']})" if camera and camera.get("crop") else "") + ")")
 
             if phase == "実行中":
                 why = not_ready(now) or client.error
@@ -250,10 +251,11 @@ def main():
                 history = (np.repeat(obs[None], client.info["n_obs_steps"], axis=0) if history is None
                            else np.concatenate([history[1:], obs[None]]))
                 if camera:
-                    # デモの記録と同じ縮小: カメラ → 記録の大きさ → データセットの大きさ。画像は 30 Hz なので
+                    # デモの記録と同じ縮小: カメラ → 記録の大きさ → (切り抜き) → データセットの大きさ。画像は 30 Hz なので
                     # 新しいのが来ていない tick は前のを並べる (デモの変換と同じ)
                     if frame_new:
-                        image = image_io.scale_image(frame, (camera["width"], camera["height"]), camera["source"])
+                        image = image_io.scale_image(frame, (camera["width"], camera["height"]), camera["source"],
+                                                     camera.get("crop"))
                         frame_new = False
                     images = (np.repeat(image[None], client.info["n_obs_steps"], axis=0) if images is None
                               else np.concatenate([images[1:], image[None]]))

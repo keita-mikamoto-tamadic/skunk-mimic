@@ -109,7 +109,7 @@ uv run policy_server.py outputs/champ/push100b_img_dp
 | `task` | タスクの名前 (`lib.il.tasks`) |
 | `state_terms` / `env_terms` | `observation.state` / `observation.environment_state` に入れた観測の項 |
 | `action` | 行動の成分の名前 |
-| `image` | 画像版のとき `{"width", "height", "source"}` (`source` = 収録ノードが画像を保存した大きさ)。それ以外は null |
+| `image` | 画像版のとき `{"width", "height", "source"}` (`source` = 収録ノードが画像を保存した大きさ)。`--crop` を付けたときは `"crop"` (使う範囲) も入る。それ以外は null |
 | `episodes` | エピソードごとの元のデモ (`demo` = 参照) とフレーム数 |
 | `train` / `val` | 学習に使うエピソード / 取り置いたエピソードの番号 |
 
@@ -134,6 +134,16 @@ uv run policy_server.py outputs/push80_img_dp
 | `action` | 2 | 箱の位置版と同じ |
 
 - 画像は 30 Hz、ステップは 50 Hz。各ステップには、その時刻までに届いた最新の画像を入れる (同じ画像が続くことがある)。
+- **画像の一部だけを使う:** `--crop left,top,right,bottom` (記録された画像の幅・高さに対する割合 0〜1) を付けると、
+  その範囲を切り抜いてから `--image` の大きさに縮小する。左 1/4 を捨てるなら `--crop 0.25,0,1,1`。
+  範囲は `demos.json` に書かれ、実機の `rsarm_policy` は同じ範囲を切り抜いて方策に渡す (付けずに学習した方策は
+  今まで通り全体)。縦横比は `--image` で合わせる: 640×360 の左 1/4 を捨てると 480×360 なので、同じ縮尺なら
+  `--image 240x180`。デモは全体を保存しているので、記録済みのデモもこの指定で変換し直せる。
+  ページの表示の範囲 (robot_config の `device.camera.crop`) とは別の指定で、揃えるなら同じ数を書く。
+
+  ```bash
+  uv run convert_demos.py data/demos/run_A --name push_crop --image 240x180 --crop 0.25,0,1,1
+  ```
 - 動画ではなく画像のまま保存する (80 デモで 1.8 GB)。動画の圧縮を挟むと、学習した画像と実行時にカメラから来る
   画像が違ってしまうため。学習中に任意のフレームをすぐ読めるようにするためでもある。
 - 実行時の縮小 (`rsarm_policy`) は変換と同じ関数 (`lib.il.image.scale_image`) を通す。

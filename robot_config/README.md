@@ -115,6 +115,7 @@ C++ は読まない (中身を検証しない)。今あるキー:
 |---|---|---|
 | `extrinsic` | 省略可 | カメラの外部パラメータの JSON (`realsense_box/calibrate.py` が書く) |
 | `calib_points` | 省略可 | キャリブ点の CSV |
+| `crop` | 省略可 | ページに出すカメラ画像の範囲 `[left, top, right, bottom]` (画像の幅・高さに対する割合 0〜1)。`[0.25, 0, 1, 1]` = 左 1/4 を捨てる。無ければ全体。方策の入力の範囲は別で、変換のときの `convert_demos.py --crop` が決める (`lerobot_ws/README.md`) |
 
 ### `model` — 機体のモデル
 
@@ -156,7 +157,7 @@ C++ は読まない (中身を検証しない)。今あるキー:
 | imu_node | `device.imu` |
 | `realsense_box`、`realsense_box/calibrate*.py` | `device.camera`、`motion_task.cube_config` |
 | GUI (`foctive_robot_gui` / `robot_web_gui`) | `robot_name`、軸の名前・可動範囲・`initial_position`、`motion_task.interpolation_time` (表示用) |
-| `rsarm_web_input` / `rsarm_policy` | 軸の名前と並び、`device.camera.extrinsic` |
+| `rsarm_web_input` / `rsarm_policy` | 軸の名前と並び、`device.camera.extrinsic`、`device.camera.crop` (`rsarm_web_input` の表示) |
 | `data_viewer.py` / `web_monitor.py` | `robot_name`、軸の名前と `device_id` (表示用) |
 | `mjmodel_converter.py` / `com_comp.py` / `lib/il/selftest.py` | 軸の名前と並び、`initial_position`、`torque_limit` |
 

@@ -180,6 +180,21 @@ def check_images(task, tmp: Path, rng):
     camera = rng.integers(0, 255, (72, 128, 3), dtype=np.uint8)
     two_step = image_io.scale_image(cv2.resize(camera, (64, 36), interpolation=cv2.INTER_AREA), (32, 18))
     assert np.array_equal(image_io.scale_image(camera, (32, 18), (64, 36)), two_step)
+    # 切り抜き: 保存の大きさの画像から切り抜いてから縮小する。変換の経路と実行の経路で同じ画像になる
+    crop = (0.25, 0.0, 1.0, 1.0)
+    assert image_io.crop_box(crop, 64, 36) == (16, 0, 64, 36)
+    saved = cv2.resize(camera, (64, 36), interpolation=cv2.INTER_AREA)
+    by_hand = image_io.scale_image(np.ascontiguousarray(saved[:, 16:]), (24, 18))
+    assert np.array_equal(image_io.scale_image(saved, (24, 18), crop=crop), by_hand)          # 変換 (保存した画像から)
+    assert np.array_equal(image_io.scale_image(camera, (24, 18), (64, 36), crop), by_hand)    # 実行 (カメラの画像から)
+    cropped, _ = image_io.step_images(demo, (24, 18), crop)
+    assert cropped.shape == (len(demo["t"]), 18, 24, 3)
+    for bad in ((0.5, 0.0, 0.5, 1.0), (-0.1, 0.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.2)):
+        try:
+            image_io.crop_box(bad, 64, 36)
+        except ValueError:
+            continue
+        raise AssertionError(f"crop {bad} が通った")
     print(f"  画像: {len(stored)} 枚 → {images.shape}")
 
 
