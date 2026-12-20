@@ -28,6 +28,7 @@ nodes:
     path: ../src/cpp/node/rsarm_controller/build/rsarm_controller
     env:
       ROBOT_CONFIG: *robot_config
+      RSARM_XR_OMEGA: "30"            # XR の指令をならすフィルタ (遅れ 約 2/ω = 33 ms。dataflow_rsarm.md「XR」)
     inputs:
       motor_status: device_control_manager/motor_status
       state_status: robot_control_manager/state_status

@@ -118,6 +118,9 @@ bash scripts/xr_down.bash        # 終了
   前提は `dataflow_rsarm.yaml` と同じ。
 - 握っていないあいだは、`rsarm_web_input` のキー操作も効く (`tcp_command` は握っているあいだだけ優先される)。
 - 到達球・z の床・肘の制限は `rsarm_controller` が掛ける。READY の初期姿勢への移動も `rsarm_controller` が作る (TCP の直線)。
+- 実機の `dataflow_rsarm_xr.yaml` は、XR の指令をならすフィルタを `RSARM_XR_OMEGA: "60"` にしている
+  (コードの既定は 30)。手の動きからゴールまでの遅れが約 67 ms → 33 ms になる。上げるほど 60 Hz の指令の階段が
+  速度指令に残る。12-12 までのデモは 30 で記録したもの。シムの `dataflow_rsarm_xr_isaac.yaml` は既定のまま。
 - 操作の詳細と初回のセットアップは `docker_ws/xr_control/README.md`。
 
 ### 方策 (`dataflow_rsarm_policy.yaml` / `dataflow_rsarm_policy_isaac.yaml`)
