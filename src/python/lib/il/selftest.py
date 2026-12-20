@@ -23,15 +23,18 @@ from . import protocol, rsarm, tasks
 RATE = 500      # 合成デモの記録の周期 [Hz]
 
 
-def synthetic_demo(rng, seconds=6.0, joint_cmd=True, box_from=1.5):
+def synthetic_demo(rng, seconds=6.0, joint_cmd=True, box_from=1.5, lift=False):
     """収録ノードが溜めるのと同じ形 (サンプルごとのリスト) の合成デモ。値は丸めの無い float64。
-    TCP ゴールは 1.0 s〜4.0 s の間だけ動く。箱は box_from 秒までは未検出 (nan)。"""
+    TCP ゴールは 1.0 s〜4.0 s の間だけ動く。箱は box_from 秒までは未検出 (nan)。
+    lift: ゴールの高さが 0.5 s〜1.0 s に上がり、4.0 s〜4.5 s に下がる (高さも動かすデモ)。"""
     n = int(seconds * RATE)
     t = np.arange(n) / RATE + rng.uniform(0, 1e-4, n)
     joint_pos = rsarm.DEFAULT_JOINT_POS + 0.3 * np.sin(np.outer(t, [0.7, 1.1, 1.3, 0.9]) + rng.uniform(0, 1, 4))
     joint_vel = rng.normal(0, 0.5, (n, 4))
     ramp = np.clip((t - 1.0) / 3.0, 0.0, 1.0)
     goal = np.stack([0.20 + 0.08 * ramp, -0.05 - 0.10 * ramp**2, np.full(n, -0.265)], axis=1)
+    if lift:
+        goal[:, 2] += 0.06 * (np.clip((t - 0.5) / 0.5, 0.0, 1.0) - np.clip((t - 4.0) / 0.5, 0.0, 1.0))
     box = np.stack([0.15 + 0.1 * ramp, -0.02 - 0.1 * ramp, np.full(n, -0.2633), 0.3 * np.sin(t)], axis=1)
     box[t < box_from] = np.nan
     lists = dict(t=t.tolist(), joint_pos=joint_pos.tolist(), joint_vel=joint_vel.tolist(),
@@ -70,6 +73,9 @@ def check_push_reference():
     assert list(task.obs_terms) == ["joint_pos", "joint_vel", "arm_target", "tcp_pos", "tcp_goal", "box_xy", "box_yaw4"]
     assert np.allclose(obs, expected, rtol=0, atol=1e-12), np.abs(obs - expected).max()
     assert list(task.action) == ["goal_x", "goal_y"] and task.command_of(task.action) == {"x": 0, "y": 1, "z": -0.265}
+    assert task.action_of(2) == task.action and task.trim_of(2) == task.trim_source
+    assert list(task.action_of(3)) == ["goal_x", "goal_y", "goal_z"]
+    assert task.command_of(task.action_of(3)) == {"x": 0, "y": 1, "z": 2}
     assert (task.hz, task.lead_steps, task.tail_steps, task.move_eps) == (50, 10, 25, 0.001)
     print("  push の観測・行動: 基準値と一致")
 
@@ -78,13 +84,23 @@ def check_demo(task, tmp: Path, rng):
     for name, kwargs in (("demo_001", {}), ("demo_002", {"joint_cmd": False}), ("demo_003", {"box_from": 0.0})):
         lists = synthetic_demo(rng, **kwargs)
         path = tmp / f"{name}.npz"
-        demo_io.write_demo(path, joint_names=rsarm.JOINT_NAMES, **lists)
+        demo_io.write_demo(path, joint_names=rsarm.JOINT_NAMES, tcp_dims=2, **lists)
         raw = demo_io.read_demo(path)
         assert list(raw) == ["t", "joint_pos", "joint_vel", "joint_cmd", "tcp", "goal", "drive", "box", "box_valid",
-                             "joint_names"], list(raw)
+                             "joint_names", "tcp_dims"], list(raw)
+        assert demo_io.demo_dims(path) == 2
         assert raw["box_valid"].dtype == np.uint8 and raw["joint_pos"].dtype == np.float64
         demo = demo_io.load_demo(task, path, horizon=20)
         n = len(demo["obs"])
+        assert demo["dims"] == 2
+        # tcp_dims を書く前に記録したデモ (そのキーが無い) は、高さ一定のデモと 1 ビットも違わない
+        old = tmp / "old" / f"{name}.npz"
+        old.parent.mkdir(exist_ok=True)
+        np.savez(old, **{key: value for key, value in raw.items() if key != "tcp_dims"})
+        before = demo_io.load_demo(task, old, horizon=20)
+        assert demo_io.demo_dims(old) == 2 and before["dims"] == 2
+        for key in ("obs", "action", "chunk", "t", "tail"):
+            assert before[key].tobytes() == demo[key].tobytes(), (name, key)
         assert demo["obs"].shape == (n, task.obs_dim) and demo["obs"].dtype == np.float64
         assert demo["action"].shape == (n, len(task.action)) and demo["chunk"].shape == (n, 20, len(task.action))
         # 区間: ゴールが動く 1.0 s〜4.0 s の前後に lead / tail ぶん
@@ -113,6 +129,29 @@ def check_demo(task, tmp: Path, rng):
         nan_terms = [term for term in task.obs_terms if np.isnan(demo["obs"][:, task.obs_slice(term)]).any()]
         print(f"  {name}: {n} ステップ、nan のある項 {nan_terms}")
     assert demo_io.find_demos([tmp]) == [tmp / f"demo_00{i}.npz" for i in (1, 2, 3)]
+
+
+def check_demo_3d(task, tmp: Path, rng):
+    """高さも動かすデモ (tcp_dims 3): 行動に goal_z が入り、高さだけが動く区間も使う。"""
+    lists = synthetic_demo(rng, lift=True)
+    (tmp / "3d").mkdir()
+    flat, lifted = tmp / "3d" / "demo_001.npz", tmp / "3d" / "demo_002.npz"
+    demo_io.write_demo(flat, joint_names=rsarm.JOINT_NAMES, tcp_dims=2, **lists)
+    demo_io.write_demo(lifted, joint_names=rsarm.JOINT_NAMES, tcp_dims=3, **lists)
+    assert (demo_io.demo_dims(flat), demo_io.demo_dims(lifted)) == (2, 3)
+    d2, d3 = demo_io.load_demo(task, flat, horizon=20), demo_io.load_demo(task, lifted, horizon=20)
+    assert d2["action"].shape[1] == 2 and d3["action"].shape[1] == 3 and d3["chunk"].shape[1:] == (20, 3)
+    assert np.array_equal(d3["action"], d3["goal"]) and d3["dims"] == 3
+    # 区間: 高さ一定として読むと xy が動く 1.0 s〜4.0 s、高さも動かすデモとして読むと 0.5 s〜4.5 s
+    assert abs(d2["t"][0] - (1.0 - task.lead_steps / task.hz)) < 0.05, d2["t"][0]
+    assert abs(d3["t"][0] - (0.5 - task.lead_steps / task.hz)) < 0.05, d3["t"][0]
+    assert abs(d3["t"][-1] - (4.5 + task.tail_steps / task.hz)) < 0.05, d3["t"][-1]
+    # 同じ時刻のステップは、観測も xy の行動も同じ
+    common = np.isin(d3["t"], d2["t"])
+    assert common.sum() == len(d2["t"])
+    assert d3["obs"][common].tobytes() == d2["obs"].tobytes()
+    assert d3["action"][common][:, :2].tobytes() == d2["action"].tobytes()
+    print(f"  高さも動かすデモ: {len(d3['obs'])} ステップ (高さ一定として読むと {len(d2['obs'])} ステップ)")
 
 
 def check_images(task, tmp: Path, rng):
@@ -220,6 +259,7 @@ def main() -> int:
         tmp = Path(tmp)
         check_demo(task, tmp, rng)
         check_images(task, tmp, rng)
+        check_demo_3d(task, tmp, rng)
         check_references(tmp)
     check_protocol(rng)
     warnings = check_robot_files()

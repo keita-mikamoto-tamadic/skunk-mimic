@@ -52,6 +52,7 @@ RSARM のテレオペ用ブラウザ GUI と、学習用デモの記録を受け
 | `joint_cmd` | 関節の位置指令 [rad] (`motor_commands` の `ref_val`) の最新値。その実測値を測った時点でモータが保持していた指令 = 1 周期前に送られたもの。`motor_commands` を配線していない dataflow では nan |
 | `tcp`、`goal` | 最新の `tcp_state`。`tcp` は指令角の FK で、`goal` と同じ値になる (実測の TCP が要るなら `joint_pos` から FK で求める) |
 | `drive` | その時点のブラウザの入力 |
+| `tcp_dims` | 記録したときの設定 (`tcp_state` の `tcp_dims` = robot_config の `motion_task.tcp_dims`)。2 = 高さ一定、3 = 高さも動かす。デモ 1 本に 1 つ。変換はこれを見て行動の成分を決める |
 | `box`、`box_valid` | `BoxPose` の [x, y, z, yaw]。`box_valid=0` のあいだは直前の値のまま。未受信なら nan |
 
 ### 画像の記録

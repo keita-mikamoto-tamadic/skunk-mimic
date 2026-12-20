@@ -207,7 +207,7 @@ namespace {
     // --- motion_task: 何をどう動かすか ---
     const std::string tsk = "motion_task: ";
     CheckKeys(task, tsk, {"interpolation_time", "run_command_timeout", "ready_by_run_command", "controller",
-                          "grav_scale", "keepout_boxes", "cube_config"});
+                          "tcp_dims", "tcp_z_max", "grav_scale", "keepout_boxes", "cube_config"});
     NeedNumber(task, "interpolation_time", tsk);
     Default(task, "run_command_timeout", 0.0);
     NeedNumber(task, "run_command_timeout", tsk);
@@ -219,6 +219,13 @@ namespace {
       Fail(tsk + "\"ready_by_run_command\" は true / false で書いてください");
     }
     Default(task, "controller", Json::object());
+    Default(task, "tcp_dims", 2);
+    NeedInteger(task, "tcp_dims", tsk);
+    if (const int dims = task.at("tcp_dims").get<int>(); dims != 2 && dims != 3) {
+      Fail(tsk + "\"tcp_dims\" は 2 (高さ一定) か 3 (高さも動かす) にしてください");
+    }
+    Default(task, "tcp_z_max", 0.0);
+    NeedNumber(task, "tcp_z_max", tsk);
     Default(task, "grav_scale", 0.0);
     Default(task, "keepout_boxes", Json::array());
     NeedNumber(task, "grav_scale", tsk);
@@ -301,6 +308,8 @@ namespace {
     config.run_command_timeout = task.at("run_command_timeout").get<double>();
     config.ready_by_run_command = task.at("ready_by_run_command").get<bool>();
     config.controller = task.at("controller").at("type").get<std::string>();
+    config.tcp_dims = task.at("tcp_dims").get<int>();
+    config.tcp_z_max = task.at("tcp_z_max").get<double>();
     config.grav_scale = task.at("grav_scale").get<double>();
     for (const auto& b : task.at("keepout_boxes")) {
       RobotConfig::KeepoutBox box;

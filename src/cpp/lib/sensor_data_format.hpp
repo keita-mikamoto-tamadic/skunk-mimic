@@ -82,8 +82,9 @@ struct TcpState {
     double center_y;  // P y [m]
     double center_z;  // P z [m]
     double r_max;  // 作業球半径 [m] (肘伸び切りマージン込み)
+    uint8_t tcp_dims;  // TCP を動かす次元: 2 = 高さ一定、3 = 高さも動かす (robot_config の motion_task.tcp_dims)
 };
-static_assert(sizeof(TcpState) == 88, "TcpState size mismatch vs sensor_data.json");
+static_assert(sizeof(TcpState) == 96, "TcpState size mismatch vs sensor_data.json");
 static_assert(offsetof(TcpState, timestamp) == 0, "TcpState.timestamp offset mismatch vs sensor_data.json");
 static_assert(offsetof(TcpState, x) == 8, "TcpState.x offset mismatch vs sensor_data.json");
 static_assert(offsetof(TcpState, y) == 16, "TcpState.y offset mismatch vs sensor_data.json");
@@ -95,6 +96,7 @@ static_assert(offsetof(TcpState, center_x) == 56, "TcpState.center_x offset mism
 static_assert(offsetof(TcpState, center_y) == 64, "TcpState.center_y offset mismatch vs sensor_data.json");
 static_assert(offsetof(TcpState, center_z) == 72, "TcpState.center_z offset mismatch vs sensor_data.json");
 static_assert(offsetof(TcpState, r_max) == 80, "TcpState.r_max offset mismatch vs sensor_data.json");
+static_assert(offsetof(TcpState, tcp_dims) == 88, "TcpState.tcp_dims offset mismatch vs sensor_data.json");
 
 // 操作対象 (箱) のロボット基底座標での位置: isaac_sim は真値、実機は realsense_box の推定。受け口 (box_pose 入力) は両者で共通
 struct BoxPose {

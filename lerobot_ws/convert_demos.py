@@ -41,6 +41,12 @@ def main():
 
     task = tasks.get(args.task)
     files = demo_io.find_demos([str(demo_io.resolve(p)) for p in args.demos])
+    # whether the demos keep the height or move it too (robot_config's tcp_dims when they were recorded) decides the action
+    dims = sorted({demo_io.demo_dims(path) for path in files})
+    if len(dims) != 1:
+        raise SystemExit(f"[convert] the demos mix tcp_dims {dims}: convert the height-fixed and the height-moving "
+                         "ones separately")
+    action_names = list(task.action_of(dims[0]))
     name = args.name or demo_io.resolve(args.demos[0]).resolve().name.removesuffix(".npz")
     root = HERE / "datasets" / name
     if root.exists():
@@ -54,7 +60,7 @@ def main():
     size = tuple(int(v) for v in args.image.split("x")) if args.image else None  # (width, height)
     state_terms = list(task.state_terms)
     env_terms = [] if size else list(task.env_terms)
-    features = {"observation.state": feature(task.feature_names(state_terms)), "action": feature(list(task.action))}
+    features = {"observation.state": feature(task.feature_names(state_terms)), "action": feature(action_names)}
     if size:
         features[IMAGE_KEY] = {"dtype": "image", "shape": (size[1], size[0], 3), "names": ["height", "width", "channels"]}
     else:
@@ -97,10 +103,10 @@ def main():
         {"episodes": episodes, "train": train, "val": val, "state_terms": state_terms, "env_terms": env_terms,
          # the size the recorder saved the camera image at: a running policy scales its camera image the same way
          "image": {"width": size[0], "height": size[1], "source": list(source)} if size else None,
-         "task": task.name, "action": list(task.action)}, indent=1))
+         "task": task.name, "action": action_names}, indent=1))
     frames = sum(e["frames"] for e in episodes)
     print(f"[convert] {root}: {len(episodes)} episodes / {frames} frames at {task.hz} Hz "
-          f"({len(train)} to train, {len(val)} to validate)")
+          f"({len(train)} to train, {len(val)} to validate), action {action_names} (tcp_dims {dims[0]})")
     print(f"[convert] train with:\n  ./train_diffusion.bash {name}")
 
 

@@ -9,6 +9,8 @@ ready_by_run_command=1
 controller=angle_pid
 model_mjcf=
 model_urdf=robot_file/rsarm_v0/rsarm.urdf
+tcp_dims=2
+tcp_z_max=0
 grav_scale=0.80000000000000004
 keepout_box name=table_post center=0,0.083000000000000004,-0.13300000000000001 size=0.059999999999999998,0.029999999999999999,0.32000000000000001
 imu_mount_rpy_deg=0,0,0

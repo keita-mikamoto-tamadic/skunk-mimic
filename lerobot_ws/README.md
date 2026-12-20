@@ -77,8 +77,13 @@ uv run policy_server.py outputs/champ/push100b_img_dp
 |---|---|---|
 | `observation.state` | 6 | `tcp_pos` 3、`tcp_goal` 3 |
 | `observation.environment_state` | 4 | `box_xy` 2、`box_yaw4` 2 |
-| `action` | 2 | 次のステップの TCP 目標 x, y (ロボット基底座標、絶対値 [m]) |
+| `action` | 2 / 3 | 次のステップの TCP 目標 x, y (ロボット基底座標、絶対値 [m])。高さも動かすデモでは x, y, z |
 
+- **行動が 2 次元か 3 次元かは、デモが決める。** デモには記録したときの robot_config の `motion_task.tcp_dims`
+  (2 = 高さ一定、3 = 高さも動かす) が書いてあり、`convert_demos.py` はそれを見て行動を `goal_x`、`goal_y` か
+  `goal_x`、`goal_y`、`goal_z` にする (指定は要らない。書いていない古いデモは 2)。2 と 3 のデモは混ぜられない。
+  決まった成分は `demos.json` の `action` に書かれ、実機の `rsarm_policy` は、いまの `tcp_dims` と合う方策だけを動かす。
+  `eval_offline.py` は平面の距離で採点するので、高さも出す方策には使えない。
 - 関節の項 (`joint_pos`、`joint_vel`、`arm_target`) は入れていない。腕は 4 軸で TCP 位置に対して冗長なので、
   同じ TCP の経路でもシムの IK と実機のコントローラで関節角が変わる (肩ヨーが平均 0.1 rad ずれ、ステップの 3 割で
   デモの範囲の外に出る)。関節角を読む方策はシムでは学習していない入力を受けることになり、成功率は関節ありで
@@ -238,9 +243,9 @@ Diffusion Policy は「ありそうな続き」の 1 つを引くので、1 回�
   `tasks/__init__.py` に登録する。`convert_demos.py --task <名前>` で変換すると `demos.json` にタスクが書かれ、
   サーバーと実行ノードはそれに従う。シムで動かすには、そのタスクの Isaac の環境 (`rsarm_sim/tasks/`) が別に要る
   (`il_play.py` の箱の初期位置と採点は push のもの)。
-- **行動の成分**: `push.py` の `action` に成分を足す (例: `goal_z`)。データセットの列・通信の次元・
-  `policy_command` への対応は成分の名前から決まる。xy だけで学習した方策は、`demos.json` に成分が記録されて
-  いるのでそのまま動く (出さない z は作業高さ)。グリッパなど `TcpCommand` に無いものは、データ形式と
+- **行動の成分**: `push.py` の `action` (高さも動かすデモ用は `action_3d`) に成分を足す。データセットの列・
+  通信の次元・`policy_command` への対応は成分の名前から決まる。xy だけで学習した方策は、`demos.json` に成分が
+  記録されているのでそのまま動く (出さない z は作業高さ)。グリッパなど `TcpCommand` に無いものは、データ形式と
   `rsarm_controller` の変更が先に要る。
 
 ## MLP 版について

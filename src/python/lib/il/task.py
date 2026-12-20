@@ -22,7 +22,7 @@ class Task:
     sources: dict                                   # 項 → その項が使う信号。方策が読む項から、要る入力が決まる
 
     # 行動
-    action: tuple                                   # 成分の名前
+    action: tuple                                   # 成分の名前 (高さ一定のデモ = tcp_dims 2 のとき)
     action_source: dict                             # 成分 → (信号, 列): デモのどこがその成分か
     command: dict                                   # policy_command (TcpCommand) の欄 → 成分
     command_default: dict                           # 方策が出さない成分の欄に入れる値
@@ -39,6 +39,10 @@ class Task:
     env_terms: tuple                                # observation.environment_state にする項 (画像を使うときは入れない)
     prompt: str                                     # データセットの task 欄
 
+    # 高さも動かすデモ (tcp_dims 3) のときの行動の成分と、区間の判定に使うもの。空 = そのデモは扱わない
+    action_3d: tuple = ()
+    trim_source_3d: tuple = ()
+
     def __post_init__(self):
         unknown = [t for t in (*self.state_terms, *self.env_terms) if t not in self.obs_terms]
         if unknown:
@@ -49,6 +53,11 @@ class Task:
         if missing:
             raise ValueError(f"task {self.name}: action_source に無い成分 {missing}")
         self.command_of(self.action)                # 既定の行動で policy_command が作れること
+        if self.action_3d:
+            missing = [a for a in self.action_3d if a not in self.action_source]
+            if missing or not self.trim_source_3d:
+                raise ValueError(f"task {self.name}: action_3d の成分 {missing} / trim_source_3d が無い")
+            self.command_of(self.action_3d)
 
     # ---- 観測 ----
 
@@ -76,6 +85,19 @@ class Task:
         return {signal for t in terms for signal in self.sources[t]}
 
     # ---- 行動 ----
+
+    def action_of(self, dims: int) -> tuple:
+        """tcp_dims (2 = 高さ一定、3 = 高さも動かす) で記録したデモの、行動の成分。"""
+        if dims == 2:
+            return self.action
+        if dims == 3 and self.action_3d:
+            return self.action_3d
+        raise ValueError(f"task {self.name}: tcp_dims {dims} のデモは扱えない")
+
+    def trim_of(self, dims: int) -> tuple:
+        """同じく、使う区間の判定に使う (信号, 列)。"""
+        self.action_of(dims)
+        return self.trim_source if dims == 2 else self.trim_source_3d
 
     def columns(self, steps: dict, sources) -> np.ndarray:
         """steps から (信号, 列) の並びを取り出した (N, len(sources))。"""

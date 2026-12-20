@@ -1289,6 +1289,8 @@ std::vector<std::string> DumpConfig(const RobotConfig& c) {
   out.push_back("controller=" + c.controller);
   out.push_back("model_mjcf=" + c.model_mjcf);
   out.push_back("model_urdf=" + c.model_urdf);
+  out.push_back("tcp_dims=" + std::to_string(c.tcp_dims));
+  out.push_back("tcp_z_max=" + Num(c.tcp_z_max));
   out.push_back("grav_scale=" + Num(c.grav_scale));
   for (const auto& b : c.keepout_boxes) {
     out.push_back("keepout_box name=" + b.name +

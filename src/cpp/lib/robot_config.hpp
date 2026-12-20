@@ -68,6 +68,8 @@ struct RobotConfig {
   double run_command_timeout; // RUN 中に run_command がこの秒数途絶えたら RCM が STOP へ落とす (default 0 = 無効)
   bool ready_by_run_command;  // READY の移動を RCM が作らず、run_command を通す (default false)。fixed_motor_state 指定時だけ
   std::string controller;   // "controller": {"type": ...}。RUN の制御則の種類 "angle_pid" etc. (default: "angle_pid")
+  int tcp_dims;             // TCP を動かす次元: 2 = 高さ一定 (XR は高さを固定)、3 = 高さも動かす (default 2)。rsarm_controller が使う
+  double tcp_z_max;         // TCP ゴールの高さの上限 [m] (default 0)。rsarm_controller が使う
   double grav_scale;        // 重力補償トルクの倍率の初期値 (default 0 = なし)。rsarm_controller が使う (GUI で変更可)
   // "keepout_boxes": 肘を入れない直方体 (ロボット座標系 AABB)。rsarm_controller が使う。default: 空
   struct KeepoutBox {

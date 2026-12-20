@@ -30,6 +30,8 @@
     "interpolation_time": 3.0,
     "run_command_timeout": 0.1,
     "ready_by_run_command": true,
+    "tcp_dims": 2,
+    "tcp_z_max": 0.0,
     "grav_scale": 0.8,
     "keepout_boxes": [
       {"name": "table_post", "center": [0.0, 0.083, -0.133], "size": [0.06, 0.03, 0.32]}

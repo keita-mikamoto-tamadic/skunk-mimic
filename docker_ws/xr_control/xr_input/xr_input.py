@@ -85,7 +85,6 @@ def main():
     fine_scale = float(os.environ.get("XR_FINE_SCALE", "0.3"))
     use_torso = os.environ.get("XR_USE_TORSO", "1") != "0"
     clutch_th = float(os.environ.get("XR_CLUTCH_TH", "0.5"))
-    lock_z = os.environ.get("XR_LOCK_Z", "1") != "0"
 
     load_cloudxr_env(os.environ.get("CLOUDXR_DIR", os.path.expanduser("~/.cloudxr")))
 
@@ -195,16 +194,15 @@ def main():
                         if scale != scale_active:
                             # スケール切替は現在目標から継続 (跳ばない)
                             p_ee0, p_c0, scale_active = p_target.copy(), p_c.copy(), scale
+                        # 高さ (z) も送る。高さを固定するかどうかは rsarm_controller が robot_config の tcp_dims で決める
                         p_target = p_ee0 + scale_active * R_xr_to_base.apply(p_c - p_c0)
-                        if lock_z:
-                            p_target[2] = p_ee0[2]  # 係合時の高さを維持 (高さは web GUI 側で操作)
                         send(1, p_target)
 
                 time.sleep(max(0.0, period - (time.monotonic() - t0)))
 
 
     print(f"[xr_input] CloudXR ランタイムへ接続中… (rate {rate_hz:g} Hz, scale {pos_scale}, "
-          f"torso 基準 {'ON' if use_torso else 'OFF'}, z 固定 {'ON' if lock_z else 'OFF'})")
+          f"torso 基準 {'ON' if use_torso else 'OFF'})")
     while not stopped:
         try:
             run_session()

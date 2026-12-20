@@ -197,6 +197,11 @@
           "name": "r_max",
           "type": "double",
           "doc": "作業球半径 [m] (肘伸び切りマージン込み)"
+        },
+        {
+          "name": "tcp_dims",
+          "type": "uint8",
+          "doc": "TCP を動かす次元: 2 = 高さ一定、3 = 高さも動かす (robot_config の motion_task.tcp_dims)"
         }
       ]
     },

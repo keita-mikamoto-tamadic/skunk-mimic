@@ -18,15 +18,17 @@ VEL_WINDOW = 10     # 関節速度を平均するサンプル数 = 500 Hz の記
 # ---- 書く (収録ノード) ---------------------------------------------------------------------------------------------
 
 
-def write_demo(path, *, t, joint_pos, joint_vel, joint_cmd, tcp, goal, drive, box, box_valid, joint_names) -> None:
-    """記録した 1 エピソード (サンプルごとのリスト) を demo_NNN.npz に書く。"""
+def write_demo(path, *, t, joint_pos, joint_vel, joint_cmd, tcp, goal, drive, box, box_valid, joint_names,
+               tcp_dims) -> None:
+    """記録した 1 エピソード (サンプルごとのリスト) を demo_NNN.npz に書く。
+    tcp_dims: 記録したときの robot_config の motion_task.tcp_dims (2 = 高さ一定、3 = 高さも動かす)。"""
     np.savez(path, t=np.array(t),
              joint_pos=np.array(joint_pos), joint_vel=np.array(joint_vel),
              joint_cmd=np.array(joint_cmd),
              tcp=np.array(tcp), goal=np.array(goal),
              drive=np.array(drive), box=np.array(box),
              box_valid=np.array(box_valid, dtype=np.uint8),
-             joint_names=np.array(joint_names))
+             joint_names=np.array(joint_names), tcp_dims=np.uint8(tcp_dims))
 
 
 def write_demo_images(path, *, t, jpegs, size, quality, truncated, intrinsics=None) -> None:
@@ -56,6 +58,12 @@ def read_demo(path) -> dict:
     """demo_NNN.npz の中身 (キー → 配列)。"""
     with np.load(path) as file:
         return {key: file[key] for key in file.files}
+
+
+def demo_dims(path) -> int:
+    """そのデモを記録したときの tcp_dims。書いていないデモ (追加前に記録したもの) は 2 (高さ一定)。"""
+    with np.load(path) as file:
+        return int(file["tcp_dims"]) if "tcp_dims" in file.files else 2
 
 
 class DemoImages:
@@ -125,13 +133,15 @@ def load_demo(task, path, horizon: int = 0) -> dict:
     raw = read_demo(path)
     if list(raw["joint_names"]) != rsarm.JOINT_NAMES:
         raise ValueError(f"{path}: joint order {list(raw['joint_names'])}")
+    dims = int(raw.pop("tcp_dims", 2))      # 高さ一定か、高さも動かすか。行動の成分と区間の判定が変わる
+    trim_source = task.trim_of(dims)
     t = raw["t"]
     index = np.searchsorted(t, np.arange(t[0], t[-1], 1.0 / task.hz))
     index = index[index < len(t)]
 
     # 押す前と後の待ち時間を落とす
     signals = [key for key in raw if key not in ("t", "joint_names", "joint_vel")]
-    moving = task.columns({key: raw[key][index] for key in {s for s, _ in task.trim_source}}, task.trim_source)
+    moving = task.columns({key: raw[key][index] for key in {s for s, _ in trim_source}}, trim_source)
     moved = np.flatnonzero(np.linalg.norm(moving - moving[0], axis=1) > task.move_eps)
     if len(moved) == 0:
         raise ValueError(f"{path}: the tcp goal never moves")
@@ -151,9 +161,9 @@ def load_demo(task, path, horizon: int = 0) -> dict:
     obs = task.observe(steps)
 
     # デモが終わった後、行動は最後の値のまま
-    action = task.actions(steps)
+    action = task.actions(steps, task.action_of(dims))
     padded = np.vstack([action, np.repeat(action[-1:], horizon, axis=0)])
     ahead = np.arange(len(action))[:, None] + np.arange(1, horizon + 1)[None, :]
     chunk = padded[ahead] - action[:, None, :]
     return {"obs": obs, "action": action, "chunk": chunk, "goal": steps["goal"], "box": steps["box"], "tail": tail,
-            "t": t[index], "steps": steps, "path": str(path)}
+            "t": t[index], "steps": steps, "path": str(path), "dims": dims}

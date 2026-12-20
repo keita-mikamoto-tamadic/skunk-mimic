@@ -108,6 +108,7 @@ int main() {
         assert(arm.ready_by_run_command);             // READY の移動は rsarm_controller (TCP の直線)
         assert(arm.axes[0].kp_scale == 0.8);
         assert(arm.grav_scale == 0.8);
+        assert(arm.tcp_dims == 2 && arm.tcp_z_max == 0.0);  // 高さ一定で動かす、上限は肩の高さ
         assert(arm.model_urdf == "robot_file/rsarm_v0/rsarm.urdf");
         assert(arm.keepout_boxes.size() == 1 && arm.keepout_boxes[0].name == "table_post");
         assert(arm.controller == "angle_pid");   // motion_task.controller 省略 → 既定値
@@ -123,6 +124,7 @@ int main() {
         auto c = robot_config::Parse(OneAxis());
         assert(c.controller == "angle_pid" && c.model_mjcf.empty() && c.model_urdf.empty());
         assert(c.grav_scale == 0.0 && c.keepout_boxes.empty());
+        assert(c.tcp_dims == 2 && c.tcp_z_max == 0.0);
         assert(c.imu_mount_rpy_deg[0] == 0.0 && c.imu_mount_rpy_deg[2] == 0.0);
         assert(c.axes[0].comm_ch == 0 && !c.axes[0].reset_at_max);
         assert(c.axes[0].kp_scale == 1.0 && c.axes[0].kd_scale == 1.0);
@@ -138,11 +140,13 @@ int main() {
             .device = R"(, "imu": {"mount_rpy_deg": [180.0, 0.0, 90.0]})",
             .motor = R"(, "fixed_motor_state": "PURE_IMPEDANCE")",
             .task = R"(, "run_command_timeout": 0.1, "controller": {"type": "lqr"}, "grav_scale": 0.5,
+                       "tcp_dims": 3, "tcp_z_max": -0.1,
                        "keepout_boxes": [{"center": [0, 1, 2], "size": [3, 4, 5]}], "cube_config": "cube.json")"}));
         assert(c.model_urdf == "a.urdf" && c.model_mjcf == "b.xml");
         assert(c.imu_mount_rpy_deg[0] == 180.0 && c.imu_mount_rpy_deg[2] == 90.0);
         assert(c.fixed_motor_state && *c.fixed_motor_state == MotorState::PURE_IMPEDANCE);
         assert(c.run_command_timeout == 0.1 && c.controller == "lqr" && c.grav_scale == 0.5);
+        assert(c.tcp_dims == 3 && c.tcp_z_max == -0.1);
         assert(c.keepout_boxes.size() == 1 && c.keepout_boxes[0].name.empty());
         assert(c.keepout_boxes[0].center[2] == 2.0 && c.keepout_boxes[0].size[0] == 3.0);
         assert(c.transport == "dummy" && c.protocol == "moteus" && c.interpolation_time == 3.0);
@@ -153,6 +157,9 @@ int main() {
                        "run_command_timeout"));
     assert(ParseThrows(Config(Axis("a0", 1), Parts{.task = R"(, "ready_by_run_command": 1)"}),
                        "ready_by_run_command"));  // true / false だけ
+    assert(ParseThrows(Config(Axis("a0", 1), Parts{.task = R"(, "tcp_dims": 1)"}), "tcp_dims"));    // 2 か 3 だけ
+    assert(ParseThrows(Config(Axis("a0", 1), Parts{.task = R"(, "tcp_dims": 2.5)"}), "tcp_dims"));  // 整数
+    assert(ParseThrows(Config(Axis("a0", 1), Parts{.task = R"(, "tcp_z_max": "0")"}), "tcp_z_max"));
     // ready_hold: MotorState 名でない / キー不足 / 余計なキー
     assert(ParseThrows(OneAxis(R"(, "ready_hold": {"motor_state": "SPIN", "kp_scale": 0.0, "kd_scale": 20.0})")));
     assert(ParseThrows(OneAxis(R"(, "ready_hold": {"motor_state": "VELOCITY", "kp_scale": 0.0})"), "kd_scale"));

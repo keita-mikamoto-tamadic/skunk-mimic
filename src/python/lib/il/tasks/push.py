@@ -15,7 +15,8 @@ OBS_TERMS = {"joint_pos": 4, "joint_vel": 4, "arm_target": 4, "tcp_pos": 3, "tcp
 SOURCES = {"joint_pos": ("joint_pos",), "joint_vel": ("joint_vel",), "arm_target": ("joint_cmd",),
            "tcp_pos": ("joint_pos",), "tcp_goal": ("joint_pos", "goal"), "box_xy": ("box",), "box_yaw4": ("box",)}
 
-# デモの作業高さ = 方策が指令する TCP ゴールの z [m] (テーブル天板 −0.290 の 25 mm 上。rsarm_controller の RSARM_Z_MIN と同じ値)
+# 高さ一定のデモの作業高さ = 高さを出さない方策が指令する TCP ゴールの z [m]
+# (テーブル天板 −0.290 の 25 mm 上。rsarm_controller の RSARM_Z_MIN と同じ値)
 WORK_Z = -0.265
 # デモが終わる場所: 収録した全エピソードの箱の最終位置の平均、ロボット基底座標 [m]
 GOAL_XY = (0.279, -0.188)
@@ -55,7 +56,9 @@ TASK = Task(
     observe=observe,
     sources=SOURCES,
     action=("goal_x", "goal_y"),
-    # goal_z は今は行動に入れていない。入れるときは action に足す (z は方策の出力になり、WORK_Z は使われなくなる)
+    # 高さも動かすデモ (tcp_dims 3) では goal_z も行動 (方策の出力) になり、WORK_Z は使われない
+    action_3d=("goal_x", "goal_y", "goal_z"),
+    trim_source_3d=(("goal", 0), ("goal", 1), ("goal", 2)),
     action_source={"goal_x": ("goal", 0), "goal_y": ("goal", 1), "goal_z": ("goal", 2)},
     command={"x": "goal_x", "y": "goal_y", "z": "goal_z"},
     command_default={"z": WORK_Z},

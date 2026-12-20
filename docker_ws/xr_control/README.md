@@ -50,7 +50,9 @@ xr_input を触ったら `dora start` もやり直す (xr_up.bash は毎回ま�
 
 - 係合時のコントローラの向き (ヨー) がロボット +x に対応。既定はヘッドセットヨー基準
   (`XR_USE_TORSO=1`) なので体ごと向きを変えてもロボットは動かない
-- **z は係合時の高さに固定** (XY 変位のみ反映、`XR_LOCK_Z=1` 既定。高さは web GUI で操作)
+- **高さ (z) は robot_config の `motion_task.tcp_dims` で決まる。** 2 なら握った時点の高さに固定 (XY の変位だけを
+  反映。高さは web GUI のキーで操作)、3 なら手の上下も反映する。固定するのは `rsarm_controller`
+  (このノードはいつも z も送る。以前の `XR_LOCK_Z` は無くなった)
 - 並進スケール `XR_POS_SCALE` (コードの既定は 1.5。`docker-compose.yaml` が 0.8 を設定している)。
   到達球・z 床・肘 veto は rsarm_controller 側で常時有効
 - コントローラは放置で眠る → ボタンを一度押せば起きる
@@ -91,7 +93,6 @@ ros_for_isaaclab の xr_ros_bridge + clutch_teleop_node を dora に移したも
 | `XR_FINE_SCALE` | 0.3 | ファインモードのスケール。切り替えは現在の目標から続けるので跳ばない |
 | `XR_USE_TORSO` | 1 | 1 = コントローラの位置をヘッドセットのヨー基準で測る (首から下げて体ごと向きを変えても、ロボットは動かない) |
 | `XR_CLUTCH_TH` | 0.5 | クラッチ (グリップの握り込み) のしきい値 |
-| `XR_LOCK_Z` | 1 | 1 = z を係合時の高さに固定し、XY の変位だけを反映する (RSARM は高さ一定で使う) |
 
 ## トラブル
 

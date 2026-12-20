@@ -154,7 +154,7 @@ class ImageRecorder:
                 if t is not None:
                     self._store(gen, t, buf.tobytes(), intr, (img.shape[1], img.shape[0]))
                 if self.clients > 0:
-                    box = self.box
+                    box, view = self.box, small
                     if box is not None:     # 印は表示用の複製にだけ描く (保存する画像には描かない)
                         view = small.copy()
                         k = intr and scale_intrinsics(intr, self.size[0] / img.shape[1],
@@ -291,6 +291,7 @@ def main():
     episodes = 0
     t0 = 0.0
     tcp = goal = None            # 最新の tcp_state
+    tcp_dims = None              # 同じく: 高さ一定 (2) か、高さも動かす (3) か。デモに書く
     extra = {}                   # /state に足す描画情報 (P, r_max)
     box = [float("nan")] * 4     # 最新の box_pose [x,y,z,yaw]
     box_valid = 0
@@ -306,7 +307,8 @@ def main():
         path = run_dir / f"demo_{episodes + 1:03d}.npz"
         demo_io.write_demo(path, t=rec["t"], joint_pos=rec["qpos"], joint_vel=rec["qvel"],
                            joint_cmd=rec["qcmd"], tcp=rec["tcp"], goal=rec["goal"], drive=rec["drive"],
-                           box=rec["box"], box_valid=rec["box_valid"], joint_names=joint_names)
+                           box=rec["box"], box_valid=rec["box_valid"], joint_names=joint_names,
+                           tcp_dims=tcp_dims)
         n_img, nbytes, dropped, full = images.save(demo_io.image_file(path))
         episodes += 1
         print(f"[rsarm_web_input] ■ 保存: {path.name} ({n} サンプル)"
@@ -325,6 +327,7 @@ def main():
             ts = unpack_tcp_state(bytes(event["value"].to_pylist()))
             tcp = [ts.x, ts.y, ts.z]
             goal = [ts.goal_x, ts.goal_y, ts.goal_z]
+            tcp_dims = ts.tcp_dims
             extra = {"P": [ts.center_x, ts.center_y, ts.center_z], "r_max": ts.r_max}
 
         elif event["id"] == "box_pose":

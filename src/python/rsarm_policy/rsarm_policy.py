@@ -94,6 +94,7 @@ def main():
     joint_cmd = np.full(n_axes, np.nan)
     status_rx = tcp_rx = box_rx = cmd_rx = -1e9
     goal = np.zeros(3)
+    tcp_dims = None                           # コントローラの設定: 高さ一定 (2) か、高さも動かす (3) か (tcp_state)
     box = None                                # 最後に検出できた箱 (x, y, z, yaw)
     frame, frame_rx, frame_new = None, -1e9, False   # 最新のカメラ画像 (BGR、カメラの大きさ)
     image = images = None                     # 方策用に縮小した最新の画像と、その直近 n_obs_steps 枚
@@ -167,6 +168,7 @@ def main():
         elif event["id"] == "tcp_state":
             ts = unpack_tcp_state(event["value"].to_numpy(zero_copy_only=False).tobytes())
             goal[:] = ts.goal_x, ts.goal_y, ts.goal_z
+            tcp_dims = ts.tcp_dims
             tcp_rx = now
 
         elif event["id"] == "box_pose":
@@ -202,6 +204,11 @@ def main():
                         fields = command_fields(task, info.get("action", LEGACY_ACTION))
                         if info["obs_dim"] != task.obs_dim:
                             raise ValueError(f"観測が {info['obs_dim']} 次元 (タスク {task.name} は {task.obs_dim} 次元)")
+                        # 高さを出す方策は tcp_dims 3、出さない方策は 2 のときだけ動かす (rsarm_policy.md「高さ」)
+                        policy_dims = 3 if isinstance(fields["z"], int) else 2
+                        if policy_dims != tcp_dims:
+                            raise ValueError(f"高さ{'も出す' if policy_dims == 3 else 'を出さない'}方策 (tcp_dims "
+                                             f"{policy_dims} のデモで学習)。robot_config の motion_task.tcp_dims は {tcp_dims}")
                     except ValueError as e:
                         stop(f"方策サーバーの方策を動かせない: {e}")
                     else:
@@ -220,6 +227,7 @@ def main():
                         tick = late = 0
                         phase, message = "実行中", info["name"]
                         print(f"[rsarm_policy] 開始: {info['name']} (タスク {task.name}、{execute} ステップごとに作り直す"
+                              f"{'、高さも出す' if policy_dims == 3 else ''}"
                               f"{f'、つなぎ目を {blend} ステップ混ぜる' if blend else ''}"
                               f"{f' (RSARM_POLICY_BLEND = {blend_env} は長すぎる)' if blend != blend_env else ''}"
                               f"{', カメラ画像を使う' if camera else ''})")

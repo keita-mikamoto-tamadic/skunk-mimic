@@ -184,6 +184,14 @@ int main() {
   const double policy_dt = EnvDouble("RSARM_POLICY_DT", 0.02);
   const double elbow_min = EnvDouble("RSARM_ELBOW_MIN", -0.35);
   const double z_min = EnvDouble("RSARM_Z_MIN", -0.265);
+  // TCP ゴールの高さの上限 [m] と、高さの扱い (rsarm_controller.md「高さ (z) の扱い」)
+  const double z_max = config.tcp_z_max;
+  const bool lock_height = config.tcp_dims == 2;   // XR の指令は高さを変えない
+  if (!(z_max > z_min)) {
+    std::cerr << "rsarm_controller: motion_task.tcp_z_max (" << z_max << ") が RSARM_Z_MIN (" << z_min
+              << ") 以下" << std::endl;
+    return 1;
+  }
   // TCP ゴールの y 上限 [m] (支柱側。rsarm_controller.md「y の上限」)
   const double y_max = EnvDouble("RSARM_Y_MAX", 0.1);
   // TCP ゴールの y 下限 [m] (支柱と反対側)
@@ -208,11 +216,16 @@ int main() {
   const double r_max =
       std::sqrt(L1 * L1 + L2 * L2 + 2.0 * L1 * L2 * std::cos(elbow_min)) - 0.005;
 
+  // ゴールの高さの範囲。上は設定値と、到達球の頂上の少し下の低いほう
+  const double z_hi = std::max(z_min, std::min(z_max, P.z() + r_max - 0.02));
+
   std::cout << "rsarm_controller: " << config.robot_name << " (" << n << " axes), tcp frame '"
             << ik_cfg.frame << "'\n  P = (" << P.x() << ", " << P.y() << ", " << P.z()
             << "), L1 = " << L1 << ", L2 = " << L2 << " → r_max = " << r_max
             << " m (elbow_min " << elbow_min << ")\n  max_vel = " << max_vel
-            << " m/s, z_min = " << z_min << ", y = " << y_min << " .. " << y_max << std::endl;
+            << " m/s, z = " << z_min << " .. " << z_max << ", y = " << y_min << " .. " << y_max
+            << "\n  tcp_dims = " << config.tcp_dims
+            << (lock_height ? " (高さ一定: XR は高さを変えない)" : " (高さも動かす)") << std::endl;
 
   // ---- 状態 ----
   State state = State::OFF;      // RCM の状態 (state_status)。このノードは変えない
@@ -273,6 +286,8 @@ int main() {
   Eigen::Vector3d tcp_cmd = Eigen::Vector3d::Zero();
   bool tcp_cmd_engaged = false;
   bool xr_prev = false;          // 前周期に XR 指令が有効だったか (離した瞬間の検出)
+  bool xr_held = false;          // 前周期に XR のクラッチが握られていたか (握った瞬間の検出)
+  double xr_z = 0.0;             // 握った瞬間のゴールの高さ (tcp_dims 2 のとき、握っている間この高さを保つ)
   double tcp_cmd_rx_time = -1.0;
   // 方策: engaged の間は policy_cmd へ向けてゴールを進める (XR の次に優先、drive より優先)
   Eigen::Vector3d policy_cmd = Eigen::Vector3d::Zero();
@@ -320,6 +335,7 @@ int main() {
     drive_rx_time = -1.0;
     tcp_cmd_rx_time = -1.0;
     tcp_cmd_engaged = false;
+    xr_held = false;
     policy_rx_time = -1.0;
     policy_engaged = false;
     std::cout << "rsarm_controller: RUN (" << ModeName(mode) << "), tcp = (" << goal.x() << ", "
@@ -667,16 +683,24 @@ int main() {
           // XR のクラッチを離した・方策が止まった → その場で止める (デッドマン)
           if (xr_prev && !(xr_active || policy_active)) goal_vel.setZero();
           xr_prev = xr_active || policy_active;
+          if (xr_active && !xr_held) xr_z = goal.z();
+          xr_held = xr_active;
           if (policy_active) {
             // 方策の指令 = 1 周期 (policy_dt) 後のゴール。受信から policy_dt 後に着くよう等速で進める
             // (XR のフィルタには通さない。rsarm_controller.md「TCP ゴールの作り方」)
+            // 指令の高さは先に範囲へ収める (範囲の外を指したままだと、その差が速度の上限を使い切って xy が遅れる)
             const double remain = policy_rx_time + policy_dt - now;
-            goal_vel = (policy_cmd - goal) / std::max({remain, dt, 1e-3});
+            Eigen::Vector3d target = policy_cmd;
+            target.z() = std::clamp(target.z(), z_min, z_hi);
+            goal_vel = (target - goal) / std::max({remain, dt, 1e-3});
             if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
             goal += goal_vel * dt;
           } else if (xr_active) {
             // XR の絶対指令は更新が粗いので、臨界減衰の 2 次フィルタでゴールを寄せて速度を連続にする
-            goal_vel += (xr_omega * xr_omega * (tcp_cmd - goal) - 2.0 * xr_omega * goal_vel) * dt;
+            Eigen::Vector3d target = tcp_cmd;
+            if (lock_height) target.z() = xr_z;
+            target.z() = std::clamp(target.z(), z_min, z_hi);   // 方策の指令と同じ理由
+            goal_vel += (xr_omega * xr_omega * (target - goal) - 2.0 * xr_omega * goal_vel) * dt;
             if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
             goal += goal_vel * dt;
           } else {
@@ -694,7 +718,7 @@ int main() {
           // 作業空間クランプ (rsarm_controller.md「作業空間の制限」)。z / y は独立に収める。
           // 到達球の端では滑らせず、この周期の移動を球面に当たる所で打ち切る
           const double moved_pre = (goal - goal_start).norm();   // クランプ前にこの周期で進めた量
-          goal.z() = std::clamp(goal.z(), z_min, P.z() + r_max - 0.02);
+          goal.z() = std::clamp(goal.z(), z_min, z_hi);
           goal.y() = std::clamp(goal.y(), y_min, y_max);
           {
             const double r_lim = r_max * (1.0 - 1e-9);
@@ -841,6 +865,7 @@ int main() {
       ts[0].goal_x = goal.x(); ts[0].goal_y = goal.y(); ts[0].goal_z = goal.z();
       ts[0].center_x = P.x(); ts[0].center_y = P.y(); ts[0].center_z = P.z();
       ts[0].r_max = r_max;
+      ts[0].tcp_dims = static_cast<uint8_t>(config.tcp_dims);
       ZeroCopySendStructArray(node, kOutputTcpState, ts);
     }
 
