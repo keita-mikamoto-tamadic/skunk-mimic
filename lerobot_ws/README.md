@@ -60,10 +60,12 @@ Git LFS (取得する側も `git lfs install` が要る。入れていないと�
 
 ```bash
 uv run policy_server.py outputs/champ/push100b_img_dp
+uv run policy_server.py outputs/champ/push100b_crop_dp
 ```
 
 | 名前 | 中身 |
 |---|---|
+| `push100b_crop_dp` | 画像の左 1/4 を捨てた版 (`--image 240x180 --crop 0.25,0,1,1`)。デモ・学習の設定は `push100b_img_dp` と同じ (`run_20261212_142825` の 100 デモ全部、40000 ステップ目の EMA の重み)。2026-12-20 に学習 |
 | `push100b_img_dp` | 画像版 (`--image 320x180`)、2026-12-12 に収録した 100 デモ (`run_20261212_142825`) 全部で学習 (取り置きなし)、40000 ステップ目の EMA の重み。初期姿勢の TCP は (0.030, −0.105, −0.265) |
 
 置き方: `checkpoints/<ステップ>/pretrained_model_ema/` と `datasets/<名前>/demos.json` を `outputs/champ/<名前>/` へコピーする。
