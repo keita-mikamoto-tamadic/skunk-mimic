@@ -686,13 +686,14 @@ int main() {
           if (xr_active && !xr_held) xr_z = goal.z();
           xr_held = xr_active;
           if (policy_active) {
-            // 方策の指令 = 1 周期 (policy_dt) 後のゴール。受信から policy_dt 後に着くよう等速で進める
-            // (XR のフィルタには通さない。rsarm_controller.md「TCP ゴールの作り方」)
+            // 方策の指令 = 1 周期 (policy_dt) 後のゴール。受信から policy_dt + この tick の dt 後に着くよう等速で進める
+            // (dt を足さないと次の指令の前に着ききって 1 tick 止まる。XR のフィルタには通さない。
+            //  rsarm_controller.md「TCP ゴールの作り方」)
             // 指令の高さは先に範囲へ収める (範囲の外を指したままだと、その差が速度の上限を使い切って xy が遅れる)
             const double remain = policy_rx_time + policy_dt - now;
             Eigen::Vector3d target = policy_cmd;
             target.z() = std::clamp(target.z(), z_min, z_hi);
-            goal_vel = (target - goal) / std::max({remain, dt, 1e-3});
+            goal_vel = (target - goal) / std::max({remain + dt, dt, 1e-3});
             if (const double v = goal_vel.norm(); v > max_vel) goal_vel *= max_vel / v;
             goal += goal_vel * dt;
           } else if (xr_active) {
