@@ -131,7 +131,7 @@ tick            T    T+1   T+2   T+3   T+4   T+5   T+6   T+7   T+8 …
 | `RSARM_POLICY_PORT` | 操作ページのポート (既定 8798) |
 | `FOCTIVE_ROBOT_GUI_PORT` | 緊急サーボ OFF の送り先 = `foctive_robot_gui` のポート (既定 8790) |
 | `RSARM_POLICY_EXECUTE` | 計画を作り直す間隔 [ステップ] (既定 0 = 方策の `n_action_steps`。`il_play.py` の `--execute` に当たる) |
-| `RSARM_POLICY_BLEND` | 計画のつなぎ目を混ぜるステップ数 (既定 0 = 混ぜない。`dataflow_rsarm_policy*.yaml` は 6) |
+| `RSARM_POLICY_BLEND` | 計画のつなぎ目を混ぜるステップ数 (既定 0 = 混ぜない。`dataflow_rsarm_policy.yaml` は 7、`dataflow_rsarm_policy_isaac.yaml` は 6) |
 | `RSARM_POLICY_Z` | 送る TCP ゴールの z [m] (既定 = タスクの作業高さ。push は −0.265 = `rsarm_controller` の `RSARM_Z_MIN`)。方策が z を出すタスクでは使わない |
 | `RSARM_POLICY_BOX_TIMEOUT` | 箱を見失ったまま動き続けてよい時間 [s] (既定 2.0。デモでは最長 1.1 秒) |
 | `ROBOT_CONFIG` | robot_config の JSON (必須)。軸の並びがデモと同じかの確認に使う |
