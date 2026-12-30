@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--image", metavar="WxH", help="the camera image instead of the box's estimated pose")
     parser.add_argument("--crop", metavar="L,T,R,B", help="with --image: the part of the recorded image to use, as "
                         "fractions of its width and height (0.25,0,1,1 drops the left quarter)")
+    parser.add_argument("--state", metavar="TERMS", help="the observation terms that go into observation.state, "
+                        "comma separated (default: the task's own, e.g. tcp_pos,tcp_goal)")
     parser.add_argument("--overwrite", action="store_true", help="replace an existing datasets/<name>")
     args = parser.parse_args()
 
@@ -68,7 +70,9 @@ def main():
             image_io.crop_box(crop, 1 << 20, 1 << 20)  # the range check; the pixels depend on the recorded size
         except ValueError as e:
             raise SystemExit(f"[convert] --crop: {e}")
-    state_terms = list(task.state_terms)
+    state_terms = args.state.split(",") if args.state else list(task.state_terms)
+    if unknown := [t for t in state_terms if t not in task.obs_terms]:
+        raise SystemExit(f"[convert] --state: task {task.name} has no term {unknown} (it has {list(task.obs_terms)})")
     env_terms = [] if size else list(task.env_terms)
     features = {"observation.state": feature(task.feature_names(state_terms)), "action": feature(action_names)}
     if size:
@@ -118,7 +122,8 @@ def main():
          "task": task.name, "action": action_names}, indent=1))
     frames = sum(e["frames"] for e in episodes)
     print(f"[convert] {root}: {len(episodes)} episodes / {frames} frames at {task.hz} Hz "
-          f"({len(train)} to train, {len(val)} to validate), action {action_names} (tcp_dims {dims[0]})"
+          f"({len(train)} to train, {len(val)} to validate), state {state_terms}, action {action_names} "
+          f"(tcp_dims {dims[0]})"
           + (f", image {size[0]}x{size[1]}" + (f" of crop {crop}" if crop else "") if size else ""))
     print(f"[convert] train with:\n  ./train_diffusion.bash {name}")
 

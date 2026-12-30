@@ -133,6 +133,7 @@ nodes:
     env:
       ROBOT_CONFIG: *robot_config
       RSARM_POLICY_BLEND: "7"         # 計画のつなぎ目を混ぜるステップ数 (0 = 混ぜない。rsarm_policy.md)
+      RSARM_POLICY_PREFIX: "0"        # 新しい計画の出だしを、いまの計画の残りに固定するステップ数 (対応した方策だけ。rsarm_policy.md)
     inputs:
       tick:                           # 方策の周期 = デモの 50 Hz (rsarm_controller の RSARM_POLICY_DT と同じ値)
         source: dora/timer/millis/20

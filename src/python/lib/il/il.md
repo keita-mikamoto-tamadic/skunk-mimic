@@ -162,10 +162,11 @@
 
 | 向き | ヘッダ | 本体 |
 |------|--------|------|
-| サーバー → クライアント (接続時) | `n_obs_steps`、`n_action_steps`、`max_steps`、`obs_dim`、`name`、`demos`、`image` (null か `{"width", "height", "source": [width, height]}`)、`task`、`action` (成分の名前)、`state_terms`、`env_terms` | なし |
+| サーバー → クライアント (接続時) | `n_obs_steps`、`n_action_steps`、`max_steps`、`obs_dim`、`name`、`demos`、`image` (null か `{"width", "height", "source": [width, height]}`)、`task`、`action` (成分の名前)、`state_terms`、`env_terms`、`prefix` (計画の出だしを固定できる最長のステップ数。0 か無ければ、できない方策) | なし |
 | クライアント → サーバー | `shape`: [N, n_obs_steps, obs_dim]。任意で `steps` (返してほしいステップ数。`max_steps` まで、既定は `n_action_steps`) | 直近の観測、古い順 (N 環境ぶん) |
 | 〃 (`image` のある方策) | 加えて `image_shape`: [N, n_obs_steps, height, width, 3] | そのステップの画像、RGB (`image.scale_image` を通したもの) |
-| サーバー → クライアント | `shape`: [N, steps, len(action)] | 次のステップからの行動 |
+| 〃 (計画の出だしを固定するとき) | 加えて `prefix`: [N][K + 1][len(action)] の数の並び = 観測の 1 つ前のステップの行動と、この先 K ステップの行動 (K は接続時の `prefix` まで) | なし (ヘッダに入れる) |
+| サーバー → クライアント | `shape`: [N, steps, len(action)] | 次のステップからの行動 (`prefix` を付けたときは、先頭の K ステップがその値) |
 
 - 接続時の `task` 以降は、古いサーバーには無い。無ければ push / `goal_x`、`goal_y` として扱う。
 - 観測はタスクの観測ベクトルそのまま送る。方策が読む項はサーバーが抜き出す。

@@ -69,6 +69,7 @@ def main():
     n_axes = len(joint_names)
     execute_env = int(os.environ.get("RSARM_POLICY_EXECUTE", "0"))
     blend_env = max(0, int(os.environ.get("RSARM_POLICY_BLEND", "0")))
+    prefix_env = max(0, int(os.environ.get("RSARM_POLICY_PREFIX", "0")))
     z_env = os.environ.get("RSARM_POLICY_Z")
     box_timeout = float(os.environ.get("RSARM_POLICY_BOX_TIMEOUT", "2.0"))
     client = PolicyClient(os.environ.get("RSARM_POLICY_SERVER", f"127.0.0.1:{protocol.DEFAULT_PORT}"))
@@ -105,6 +106,7 @@ def main():
     history = None
     plan = WeightBlender()                    # いまの計画 (作り直しのつなぎ目を混ぜる)
     tick = request_tick = execute = steps = 0
+    prefix = 0                                # 新しい計画の出だしを、いまの計画の残りに固定するステップ数 (0 = しない)
     late = 0                                  # 計画の先頭を捨てたステップ数の最大 (表示用)
 
     def stop(why: str = ""):
@@ -217,6 +219,8 @@ def main():
                         blend = max(0, min(blend_env, info["max_steps"] - execute - EXTRA_STEPS))
                         steps = min(execute + EXTRA_STEPS + blend, info["max_steps"])
                         plan = WeightBlender(blend)
+                        # 出だしを固定できるのは、そう学習した方策だけ。次の問い合わせに渡す残りが計画にある長さまで
+                        prefix = max(0, min(prefix_env, info.get("prefix", 0), steps - execute))
                         camera = info.get("image")
                         if "state_terms" in info:
                             needs = task.signals([*info["state_terms"], *info.get("env_terms", [])])
@@ -230,6 +234,8 @@ def main():
                               f"{'、高さも出す' if policy_dims == 3 else ''}"
                               f"{f'、つなぎ目を {blend} ステップ混ぜる' if blend else ''}"
                               f"{f' (RSARM_POLICY_BLEND = {blend_env} は長すぎる)' if blend != blend_env else ''}"
+                              f"{f'、計画の出だし {prefix} ステップを固定する' if prefix else ''}"
+                              f"{' (この方策は計画の出だしを固定できない)' if prefix_env and not info.get('prefix') else ''}"
                               f"{', カメラ画像を使う' if camera else ''}"
                               + (f" (切り抜き {camera['crop']})" if camera and camera.get("crop") else "") + ")")
 
@@ -264,7 +270,9 @@ def main():
                     late = max(late, tick - new[0])
                     plan.update(tick, *new)
                 if not client.busy and (not plan.started or tick - request_tick >= execute):
-                    client.request(tick, history.copy(), steps, images.copy() if camera else None)
+                    # 出だしにする行動: 直前の tick に送ったものと、この先 prefix ステップぶん (足りなければ付けない)
+                    known = plan.ahead(tick - 1, prefix + 1) if prefix else None
+                    client.request(tick, history.copy(), steps, images.copy() if camera else None, known)
                     request_tick = tick
                 action = plan.action(tick)
                 if not plan.started:              # 最初の計画を待っている

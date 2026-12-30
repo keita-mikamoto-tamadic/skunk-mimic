@@ -45,11 +45,13 @@ class PolicyClient:
     def close(self):
         self._submit("close")
 
-    def request(self, tick: int, history: np.ndarray, steps: int, images: np.ndarray | None = None):
-        self._submit("plan", tick, history, steps, images)
+    def request(self, tick: int, history: np.ndarray, steps: int, images: np.ndarray | None = None,
+                prefix: np.ndarray | None = None):
+        """prefix: 計画の出だしにする行動 (tick − 1 から、K + 1 個。rsarm_policy.md「計画の出だしを固定する」)。"""
+        self._submit("plan", tick, history, steps, images, prefix)
 
     def take(self):
-        """届いた計画 (問い合わせた tick, 行動 (steps, 成分の数))。無ければ None。"""
+        """届いた計画 (問い合わせた tick, 行動 (steps, 成分の数), 出だしを固定したステップ数)。無ければ None。"""
         with self._lock:
             plan, self._plan = self._plan, None
         return plan
@@ -79,13 +81,14 @@ class PolicyClient:
                     protocol.recv(self._sock)
                     self.info = info
                 elif self._sock is not None:
-                    _, tick, history, steps, images = job
+                    _, tick, history, steps, images, prefix = job
                     start = time.monotonic()
-                    protocol.send(self._sock, {"steps": steps}, history[None], None if images is None else images[None])
+                    header = {"steps": steps, **({} if prefix is None else {"prefix": prefix[None].tolist()})}
+                    protocol.send(self._sock, header, history[None], None if images is None else images[None])
                     actions = protocol.recv(self._sock)[1][0].copy()
                     self.latency = time.monotonic() - start
                     with self._lock:
-                        self._plan = (tick, actions)
+                        self._plan = (tick, actions, 0 if prefix is None else len(prefix) - 1)
             except (OSError, ValueError) as e:
                 self._drop()
                 self.error = f"方策サーバー {self.address}: {e}"

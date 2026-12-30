@@ -3,6 +3,7 @@
 #
 #   ./train_diffusion.bash <データセット名> [出力名] [lerobot-train の追加引数...]
 #   → outputs/<出力名>/ (出力名の既定は <データセット名>_dp)
+#   PLAN_PREFIX=8 を付けると、計画の出だしを固定して続きを作れる方策になる (plan_prefix.py、README.md「計画の出だしを固定する」)
 #
 # 固定している設定とその理由は README.md「学習の設定」(後ろに同じ引数を足せば上書きできる)。
 set -euo pipefail
@@ -23,7 +24,12 @@ if [[ -n "$crop" ]]; then
     image=(--policy.crop_shape="$crop" --batch_size=64 --steps=40000 --policy.use_amp=true --num_workers=8)
 fi
 
-exec uv run lerobot-train \
+train=(lerobot-train)
+if [[ "${PLAN_PREFIX:-0}" != 0 ]]; then
+    train=(python plan_prefix.py "$PLAN_PREFIX")
+fi
+
+exec uv run "${train[@]}" \
     --dataset.repo_id="local/${name}" --dataset.root="datasets/${name}" --dataset.episodes="${episodes}" \
     --policy.type=diffusion --policy.push_to_hub=false --policy.device=cuda \
     --policy.normalization_mapping='{"VISUAL":"MEAN_STD","STATE":"MIN_MAX","ENV":"MIN_MAX","ACTION":"MIN_MAX"}' \

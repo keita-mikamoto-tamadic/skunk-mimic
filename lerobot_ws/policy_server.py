@@ -38,7 +38,8 @@ def main():
           f"{cfg.n_action_steps} of {cfg.horizon} steps executed, "
           f"{cfg.noise_scheduler_type} {cfg.num_inference_steps or cfg.num_train_timesteps} steps"
           + (f", camera image {policy.image['width']}x{policy.image['height']}" if policy.image else "")
-          + (f" of crop {policy.image['crop']}" if policy.image and policy.image.get("crop") else ""))
+          + (f" of crop {policy.image['crop']}" if policy.image and policy.image.get("crop") else "")
+          + (f", continues a plan of up to {policy.prefix} decided steps" if policy.prefix else ""))
 
     with socket.create_server((args.host, args.port)) as server:
         print(f"[server] listening on {args.host}:{args.port}", flush=True)
@@ -52,7 +53,8 @@ def main():
                     while True:
                         header, obs = protocol.recv(conn)
                         start = time.perf_counter()
-                        protocol.send(conn, {}, policy.chunk(obs, header.get("steps"), header.get("image")))
+                        protocol.send(conn, {}, policy.chunk(obs, header.get("steps"), header.get("image"),
+                                                             header.get("prefix")))
                         spent += time.perf_counter() - start
                         requests, chunks = requests + 1, chunks + len(obs)
                 except ConnectionError:

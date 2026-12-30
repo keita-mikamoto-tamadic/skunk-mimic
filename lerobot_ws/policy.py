@@ -38,7 +38,9 @@ class Policy:
     ``chunk(obs)``: the task's observations (N, n_obs_steps, obs_dim), oldest first -> the actions of the next
     ``steps`` steps (N, steps, len(action)); ``steps`` defaults to n_action_steps, at most ``max_steps``. A policy
     trained on images (``image`` is not None) also needs ``images``: those steps' images, (N, n_obs_steps, height,
-    width, 3) uint8 RGB (lib.il.image.scale_image).
+    width, 3) uint8 RGB (lib.il.image.scale_image). ``prefix`` (N, K + 1, len(action)): the actions of the step
+    before the observation and of the next K steps, which the plan has to start with (only a policy trained for it,
+    ``self.prefix`` = the longest K; plan_prefix.py).
     """
 
     def __init__(self, path: str, device: str, inference_steps: int | None = None):
@@ -70,6 +72,14 @@ class Policy:
         width = self.cfg.output_features["action"].shape[0]
         if width != len(self.action):
             raise ValueError(f"{self.dir}: the policy puts out {width} values, its card names {self.action}")
+        import plan_prefix
+        import torch
+
+        self.prefix = plan_prefix.trained_prefix(self.dir)
+        # the postprocessor's un-normalization of an action (value = offset + scale * normalized), to normalize a prefix
+        zero = torch.zeros((1, 1, width), device=device)
+        self._action_offset = self._post(zero)
+        self._action_scale = self._post(zero + 1) - self._action_offset
 
     def demos(self, trained: bool = True) -> list[str]:
         """The demos (references, lib.il.demo.resolve) the policy was trained on, or the dataset's other ones."""
@@ -81,9 +91,9 @@ class Policy:
                 "max_steps": self.max_steps, "obs_dim": self.task.obs_dim, "name": str(self.dir),
                 "demos": self.demos(), "image": self.image,
                 "task": self.task.name, "action": list(self.action),
-                "state_terms": list(self.state_terms), "env_terms": list(self.env_terms)}
+                "state_terms": list(self.state_terms), "env_terms": list(self.env_terms), "prefix": self.prefix}
 
-    def chunk(self, obs, steps: int | None = None, images=None):
+    def chunk(self, obs, steps: int | None = None, images=None, prefix=None):
         import torch
 
         batch = {"observation.state": torch.as_tensor(self.task.select(obs, self.state_terms), dtype=torch.float32)}
@@ -95,9 +105,31 @@ class Policy:
                 raise ValueError("the policy was trained on images: it needs the camera images")
             # (N, T, H, W, 3) uint8 -> (N, T, 3, H, W) in 0..1, as a LeRobot dataset gives them
             batch[IMAGE_KEY] = torch.as_tensor(images).permute(0, 1, 4, 2, 3).float() / 255.0
+        if prefix is not None:
+            return self._continue(batch, steps or self.n_action_steps, prefix)
         self.cfg.n_action_steps = steps or self.n_action_steps
         try:
             batch = self._pre(batch)
             return self._post(self.policy.predict_action_chunk(batch)).cpu().numpy()
         finally:
             self.cfg.n_action_steps = self.n_action_steps
+
+    def _continue(self, batch: dict, steps: int, prefix):
+        """chunk() for a plan that starts with ``prefix`` (the batch as predict_action_chunk prepares it)."""
+        import plan_prefix
+        import torch
+        from lerobot.utils.constants import OBS_IMAGES
+
+        prefix = torch.as_tensor(prefix, dtype=torch.float32, device=self._action_offset.device)
+        if not 0 < prefix.shape[1] - 1 <= self.prefix:
+            raise ValueError(f"the policy continues a plan of 1..{self.prefix} decided steps, not {prefix.shape[1] - 1}"
+                             if self.prefix else "the policy was not trained to continue a plan (plan_prefix.py)")
+        with torch.no_grad():
+            batch = dict(self._pre(batch))
+            if self.cfg.image_features:
+                batch[OBS_IMAGES] = torch.stack([batch[key] for key in self.cfg.image_features], dim=-4)
+            model = self.policy.diffusion
+            sequence = plan_prefix.sample(model, model._prepare_global_conditioning(batch),
+                                          (prefix - self._action_offset) / self._action_scale)
+            start = self.cfg.n_obs_steps - 1  # the sequence's step of the current observation
+            return self._post(sequence[:, start:start + steps]).cpu().numpy()
