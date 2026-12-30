@@ -29,6 +29,7 @@ from lib.sensor_data_format import unpack_box_pose, unpack_tcp_state  # 自動�
 from lib.webgui import GuiHandler, serve
 
 DRIVE_TIMEOUT = 0.3  # [s] ブラウザ途絶で drive = 0
+XR_BUTTON_A, XR_BUTTON_B, XR_BUTTON_STICK = 1, 2, 3   # xr_button 入力の値 (xr_input の BUTTON_*)
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -380,6 +381,15 @@ def main():
             rec["drive"].append(d)
             rec["box"].append(list(box))
             rec["box_valid"].append(box_valid)
+
+        elif event["id"] == "xr_button":
+            # コントローラのボタンを、ページのボタンと同じ操作に読み替える (次の tick で処理する)
+            code = event["value"].to_pylist()[0]
+            cmd = {XR_BUTTON_A: "/goal" if recording else "/start", XR_BUTTON_B: "/abort",
+                   XR_BUTTON_STICK: "/home"}.get(code)
+            if cmd:
+                with state_lock:
+                    cmds_pending.append(cmd)
 
         elif event["id"] == "tick":
             with state_lock:

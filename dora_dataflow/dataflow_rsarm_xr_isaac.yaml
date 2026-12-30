@@ -66,6 +66,7 @@ nodes:
       tcp_state: rsarm_controller/tcp_state
     outputs:
       - tcp_command
+      - button        # A / B / スティック押し込みを押した瞬間 (デモの記録の操作)
 
   # ブラウザ GUI (XY プロット + 非 XR 時のキー操作)。http://<host>:8795/
   - id: rsarm_web_input
@@ -81,6 +82,7 @@ nodes:
         source: robot_control_manager/motor_commands
         queue_size: 1
       box_pose: isaac_sim/box_pose
+      xr_button: xr_input/button      # コントローラの A = 記録開始 (記録中はゴール = 保存)、B = 破棄、スティック押し込み = 初期姿勢
     outputs:
       - drive_command
       - home_command

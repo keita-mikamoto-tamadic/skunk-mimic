@@ -88,6 +88,7 @@ nodes:
       tcp_state: rsarm_controller/tcp_state
     outputs:
       - tcp_command
+      - button        # A / B / スティック押し込みを押した瞬間 (デモの記録の操作)
 
   # ブラウザ GUI (キー入力 → drive_command / TCP XY プロット)。http://<host>:8795/
   - id: rsarm_web_input
@@ -106,6 +107,7 @@ nodes:
       image:                          # ページにカメラ画像を出し、記録中は demo_NNN_image.npz に保存する
         source: realsense_camera/image
         queue_size: 1
+      xr_button: xr_input/button      # コントローラの A = 記録開始 (記録中はゴール = 保存)、B = 破棄、スティック押し込み = 初期姿勢
     outputs:
       - drive_command
       - home_command

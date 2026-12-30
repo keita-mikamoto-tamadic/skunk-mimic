@@ -117,6 +117,9 @@ bash scripts/xr_down.bash        # 終了
 - 実機は、`foctive_robot_gui` を run mode にして サーボ ON → READY → RUN。RUN で XR が効く。
   前提は `dataflow_rsarm.yaml` と同じ。
 - 握っていないあいだは、`rsarm_web_input` のキー操作も効く (`tcp_command` は握っているあいだだけ優先される)。
+- デモの記録は、ページのボタンのほかに右コントローラでも操作できる: A = 記録開始 (記録中はゴール = 保存)、B = 破棄、
+  スティック押し込み = 初期姿勢
+  (`xr_input` の `button` → `rsarm_web_input` の `xr_button`。`rsarm_web_input.md`「デモの記録」)。
 - 到達球・z の床・肘の制限は `rsarm_controller` が掛ける。READY の初期姿勢への移動も `rsarm_controller` が作る (TCP の直線)。
 - 実機の `dataflow_rsarm_xr.yaml` は、XR の指令をならすフィルタを `RSARM_XR_OMEGA: "60"` にしている
   (コードの既定は 30)。手の動きからゴールまでの遅れが約 67 ms → 33 ms になる。上げるほど 60 Hz の指令の階段が

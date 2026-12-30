@@ -50,6 +50,10 @@ def load_struct(json_path: str, name: str) -> StructFormat:
     raise KeyError(name)
 
 
+# `button` 出力の値 (押した瞬間に 1 回。受ける側は rsarm_web_input の XR_BUTTON_*)
+BUTTON_A, BUTTON_B, BUTTON_STICK = 1, 2, 3
+
+
 # ---- 座標変換 (xr_ros_bridge.py と同一) ----------------------------------------------
 # ロボット軸を OpenXR 軸で表すと x = -z_xr, y = -x_xr, z = y_xr
 _C = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
@@ -123,6 +127,9 @@ def main():
                                engaged=engaged_flag)
         node.send_output("tcp_command", pa.array(np.frombuffer(buf, dtype=np.uint8)))
 
+    def send_button(code: int):
+        node.send_output("button", pa.array([code], type=pa.uint8()))
+
     stopped = False
 
     def drain_dora():
@@ -146,6 +153,7 @@ def main():
             "head": head.output("head"),
         })
         period = 1.0 / rate_hz
+        held = {}       # ボタン → 前の周期に押されていたか
         with TeleopSession(TeleopSessionConfig(app_name="xr_input", pipeline=pipeline)) as session:
             print("[xr_input] 接続。右グリップでクラッチ係合")
             while not stopped:
@@ -159,6 +167,14 @@ def main():
                 head_r = result["head"]
                 squeeze = 0.0 if ctrl.is_none else float(ctrl[C.SQUEEZE_VALUE])
                 fine = (not ctrl.is_none) and float(ctrl[C.SECONDARY_CLICK]) > 0.5
+
+                # A / B / スティック押し込みを、押した瞬間に知らせる (デモの記録の操作。握っていなくても送る)
+                now = {BUTTON_A: (not ctrl.is_none) and float(ctrl[C.PRIMARY_CLICK]) > 0.5, BUTTON_B: fine,
+                       BUTTON_STICK: (not ctrl.is_none) and float(ctrl[C.THUMBSTICK_CLICK]) > 0.5}
+                for code, pressed in now.items():
+                    if pressed and not held.get(code):
+                        send_button(code)
+                held = now
 
                 if squeeze < clutch_th or ctrl.is_none or not bool(ctrl[C.GRIP_IS_VALID]):
                     if engaged:
